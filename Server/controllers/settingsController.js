@@ -12,7 +12,7 @@ const getUserSettings = async (req, res) => {
   }
 
   try {
-    const settings = await UserSettings.findOne({ userId });
+    const settings = await UserSettings.findOne({ userId }).lean();
     
     if (!settings) {
       return res.status(404).json({ 
@@ -36,7 +36,7 @@ const saveUserSettings = async (req, res) => {
     return res.status(400).json({ error: 'Valid user ID is required' });
   }
   
-  if (!settings || typeof settings !== 'object') {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
     return res.status(400).json({ error: 'Settings must be a valid object' });
   }
   

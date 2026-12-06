@@ -8,7 +8,8 @@ const CustomerMapSchema = new mongoose.Schema({
   },
   stripeCustomerId: {
     type: String,
-    required: true
+    required: true,
+    index: true
   },
   subscriptionId: {
     type: String,

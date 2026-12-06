@@ -199,7 +199,7 @@ exports.getFavorites = async (req, res) => {
     const filter = req.query.includeRivers === 'true'
       ? { userId }
       : { userId, favoriteType: { $ne: 'river' } };
-    const favorites = await Favorite.find(filter).sort({ createdAt: -1 });
+    const favorites = await Favorite.find(filter).sort({ createdAt: -1 }).lean();
     
     res.json(favorites);
   } catch (error) {
@@ -221,7 +221,7 @@ exports.checkFavorite = async (req, res) => {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const favorite = await Favorite.findOne({ userId, stationId: { $in: savedStationIds(stationId) } });
+    const favorite = await Favorite.exists({ userId, stationId: { $in: savedStationIds(stationId) } });
     
     res.json({ isFavorite: !!favorite });
   } catch (error) {

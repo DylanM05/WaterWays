@@ -22,5 +22,7 @@ stationArchiveSchema.index(
     { station_id: 1, period: 1, date_time: 1 },
     { unique: true }
 );
+stationArchiveSchema.index({ station_id: 1, date_time: 1 });
+stationArchiveSchema.index({ period: 1, date_time: 1 });
 
 module.exports = mongoose.model('StationArchive', stationArchiveSchema);

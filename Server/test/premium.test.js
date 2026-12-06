@@ -89,3 +89,49 @@ test('requirePremium lets members through and answers 403 for everyone else', as
   assert.equal(denied.status, 403);
   assert.equal(denied.body.code, 'premium_required');
 });
+
+test('hasPremiumAccess runs all three entitlement lookups in parallel with lean projection', async () => {
+  const started = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const origLifetime = LifetimePremium.exists;
+  const origApple = AppleSubscription.exists;
+  const origStripe = CustomerMap.findOne;
+  let selectedFields = null;
+  let usedLean = false;
+
+  LifetimePremium.exists = async () => { started.push('lifetime'); await gate; return null; };
+  AppleSubscription.exists = async () => { started.push('apple'); await gate; return null; };
+  CustomerMap.findOne = () => {
+    started.push('stripe');
+    const chain = {
+      select(fields) { selectedFields = fields; return chain; },
+      lean() { usedLean = true; return chain; },
+      then(resolve, reject) { return gate.then(() => null).then(resolve, reject); }
+    };
+    return chain;
+  };
+
+  try {
+    const pending = hasPremiumAccess('user_a');
+    assert.deepEqual(started, ['lifetime', 'apple', 'stripe']);
+    release();
+    assert.equal(await pending, false);
+    assert.equal(selectedFields, 'subscriptionStatus currentPeriodEnd');
+    assert.equal(usedLean, true);
+  } finally {
+    LifetimePremium.exists = origLifetime;
+    AppleSubscription.exists = origApple;
+    CustomerMap.findOne = origStripe;
+  }
+});
+
+test('CustomerMap and StationArchive define indexes for webhook, coverage, and rollup queries', () => {
+  const StationArchive = require('../models/StationArchive');
+  const customerIndexes = CustomerMap.schema.indexes().map(([spec]) => spec);
+  const archiveIndexes = StationArchive.schema.indexes().map(([spec]) => spec);
+
+  assert.ok(customerIndexes.some(spec => spec.stripeCustomerId === 1));
+  assert.ok(archiveIndexes.some(spec => spec.station_id === 1 && spec.date_time === 1 && !('period' in spec)));
+  assert.ok(archiveIndexes.some(spec => spec.period === 1 && spec.date_time === 1 && !('station_id' in spec)));
+});
