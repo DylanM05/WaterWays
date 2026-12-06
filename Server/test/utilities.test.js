@@ -4,6 +4,7 @@ const { splitStationName } = require('../utilities/riverNames');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
 const { cleanReadings } = require('../utilities/waterQuality');
 const { boundedCache } = require('../utilities/boundedCache');
+const { encodeJson } = require('../utilities/responseCache');
 
 test('splits station names into the waterbody and the station\'s place on it', () => {
   const cases = {
@@ -86,6 +87,37 @@ test('a bounded cache keeps its entries under maxKeys and its strings under maxB
   bySize.set('c', 'x'.repeat(10));
   bySize.del('c');
   assert.equal(bySize.set('d', 'x'.repeat(10)), true, 'deleting gives the space back');
+
+  // Pre-encoded response entries also count their buffer bytes against maxBytes.
+  bySize.flushAll();
+  assert.equal(bySize.set('e1', encodeJson({ a: 1 })), true); // 7 bytes
+  assert.equal(bySize.set('e2', encodeJson({ b: 2 })), false, 'encoded entries count buf length');
   bySize.close();
   byCount.close();
+});
+
+test('boundedCache.cached deduplicates concurrent loads and does not cache failures', async () => {
+  const cache = boundedCache({ maxKeys: 10, stdTTL: 60 });
+  let loads = 0;
+  let shouldFail = true;
+  const loader = async () => {
+    loads++;
+    await new Promise(resolve => setImmediate(resolve));
+    if (shouldFail) throw new Error('boom');
+    return encodeJson({ ok: true });
+  };
+  try {
+    const failed = await Promise.allSettled([cache.cached('k', 60, loader), cache.cached('k', 60, loader)]);
+    assert.equal(failed.every(r => r.status === 'rejected'), true);
+    assert.equal(loads, 1);
+
+    shouldFail = false;
+    const [first, second] = await Promise.all([cache.cached('k', 60, loader), cache.cached('k', 60, loader)]);
+    assert.equal(first, second, 'concurrent callers receive the exact same entry');
+    assert.equal(loads, 2);
+    assert.equal(await cache.cached('k', 60, loader), first, 'subsequent hits return the cached reference without cloning');
+    assert.equal(loads, 2);
+  } finally {
+    cache.close();
+  }
 });

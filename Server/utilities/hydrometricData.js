@@ -26,7 +26,7 @@ function normalizeRealtimeFeature(feature) {
     };
 }
 
-async function fetchRealtimeData(stationId, startDate, endDate) {
+async function fetchRealtimeData(stationId, startDate, endDate, signal) {
     const records = [];
     let offset = 0;
 
@@ -41,7 +41,8 @@ async function fetchRealtimeData(stationId, startDate, endDate) {
                 f: 'json',
                 ...FIELDS
             },
-            timeout: 30000
+            timeout: 30000,
+            ...(signal && { signal })
         });
         const features = response.data?.features || [];
         records.push(...features.map(normalizeRealtimeFeature).filter(Boolean));

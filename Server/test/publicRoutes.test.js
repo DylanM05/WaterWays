@@ -36,6 +36,7 @@ before(async () => {
   })).reverse(), ...trendReadings]);
 
   const app = express();
+  app.use(require('compression')());
   app.get('/ok', cacheFor(60), (req, res) => res.json({ ok: true }));
   app.get('/missing', cacheFor(60), (req, res) => res.status(404).json({ error: 'not found' }));
   app.get('/broken', cacheFor(60), (req, res) => res.status(500).json({ error: 'failed' }));
@@ -316,5 +317,226 @@ test('per-station results are cached for listed stations only, so made-up ids ca
     assert.equal(lookups, 3, 'a listed, silent station is cached after the first look');
   } finally {
     StationArchive.findOne = originalFindOne;
+  }
+});
+
+function loadChart(id) {
+  const { getWaterData } = require('../controllers/detailsController');
+  const res = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    type() { return this; },
+    json(body) { this.body = body; },
+    send(body) { this.body = JSON.parse(body); }
+  };
+  return getWaterData({ params: { id, days: '1' } }, res).then(() => [res.statusCode, res.body]);
+}
+
+test('cached compressed charts preserve decoded data, negotiation and revalidation', async () => {
+  const StationArchive = require('../models/StationArchive');
+  const now = Date.now();
+  fakeModel(StationData, Array.from({ length: 50 }, (_, index) => ({
+    station_id: '08TREND',
+    date_time: new Date(now - (49 - index) * 30 * 60 * 1000),
+    water_level: Math.round((2 + index * 0.01) * 100) / 100,
+    discharge: 100 + index
+  })));
+  fakeModel(StationArchive);
+  const path = '/details/water-data/08TREND/1';
+  const gzipped = await api.request(path, { headers: { 'Accept-Encoding': 'gzip' } });
+  const brotli = await api.request(path, { headers: { 'Accept-Encoding': 'br, gzip' } });
+  const plain = await api.request(path);
+  assert.equal(gzipped.headers['content-encoding'], 'gzip');
+  assert.equal(brotli.headers['content-encoding'], 'br');
+  assert.equal(plain.headers['content-encoding'], undefined);
+  assert.equal(gzipped.headers.vary, 'Accept-Encoding');
+  assert.equal(gzipped.headers.etag, plain.headers.etag);
+  assert.equal(brotli.headers.etag, plain.headers.etag);
+  assert.deepEqual(gzipped.body, plain.body);
+  assert.deepEqual(brotli.body, plain.body);
+  const revalidated = await api.request(path, { headers: { 'Accept-Encoding': 'br, gzip', 'If-None-Match': gzipped.headers.etag } });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers['cache-control'], 'public, max-age=300');
+});
+
+test('overlapping chart loads share database reads and retry after a failed load', async () => {
+  const StationArchive = require('../models/StationArchive');
+  const load = () => loadChart('08CHART');
+  const originalRaw = StationData.find;
+  const originalArchive = StationArchive.find;
+  let reads = 0;
+  let archiveReads = 0;
+  let fail = true;
+  const point = { date_time: new Date(Date.now() - 23 * 3600e3), water_level: 1.5, discharge: 40 };
+  StationData.find = () => ({
+    select() { return this; },
+    sort() { return this; },
+    async lean() {
+      reads++;
+      if (fail) throw new Error('database unavailable');
+      return [point];
+    }
+  });
+  StationArchive.find = () => ({
+    select() { return this; },
+    sort() { return this; },
+    async lean() { archiveReads++; return []; }
+  });
+  try {
+    const failed = await Promise.all([load(), load()]);
+    assert.deepEqual(failed, Array(2).fill([500, { error: 'Failed to fetch water data' }]));
+    assert.equal(reads, 1);
+    assert.equal(archiveReads, 1);
+
+    fail = false;
+    const recovered = await Promise.all([load(), load()]);
+    const expected = [200, [{
+      ...point,
+      date_time: point.date_time.toISOString().slice(0, 19).replace('T', ' '),
+      station_id: '08CHART'
+    }]];
+    assert.deepEqual(recovered, [expected, expected]);
+    assert.deepEqual(await load(), expected);
+    assert.equal(reads, 2);
+    assert.equal(archiveReads, 2);
+  } finally {
+    StationData.find = originalRaw;
+    StationArchive.find = originalArchive;
+  }
+});
+
+test('overlapping requests get the stored chart while the first request backfills it', async () => {
+  const axios = require('axios');
+  const StationArchive = require('../models/StationArchive');
+  const originalGet = axios.get;
+  const originalArchive = StationArchive.find;
+  // 05OC001 is a listed station from before() with no readings yet.
+  const station_id = '05OC001';
+  const date_time = new Date(Date.now() - 5 * 3600e3);
+  const earlier = new Date(date_time.getTime() - 3600e3);
+  fakeModel(StationData, [{ station_id, date_time, water_level: 1.5, discharge: 40 }]);
+  StationArchive.find = () => ({
+    select() { return this; },
+    sort() { return this; },
+    async lean() { return []; }
+  });
+
+  let release;
+  let calls = 0;
+  const upstream = new Promise(resolve => { release = resolve; });
+  axios.get = async () => {
+    calls++;
+    await upstream;
+    return { data: { features: [{ properties: { STATION_NUMBER: station_id, DATETIME: earlier.toISOString(), LEVEL: 1.4, DISCHARGE: 39 } }] } };
+  };
+
+  const first = loadChart(station_id);
+  try {
+    let overlapping;
+    const second = loadChart(station_id).then(result => { overlapping = result; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 1);
+    assert.equal(overlapping?.[0], 200, 'the second request finished before the upstream reply');
+    assert.deepEqual(overlapping[1].map(point => point.water_level), [1.5]);
+
+    release();
+    await second;
+    const [status, body] = await first;
+    assert.equal(status, 200);
+    assert.deepEqual(body.map(point => point.water_level), [1.4, 1.5]);
+    assert.deepEqual(await loadChart(station_id), [200, body]);
+  } finally {
+    release();
+    await first;
+    axios.get = originalGet;
+    StationArchive.find = originalArchive;
+  }
+});
+
+test('coordinates are cached with singleflight and 404s are not cached', async () => {
+  const originalFindOne = StationCoordinates.findOne;
+  let lookups = 0;
+  StationCoordinates.findOne = (filter) => ({
+    async lean() {
+      lookups++;
+      await new Promise(resolve => setImmediate(resolve));
+      return filter.station_id === '08MF005'
+        ? { station_id: '08MF005', stationName: 'FRASER RIVER AT HOPE', latitude: '49.38', longitude: '-121.45', province: 'BC' }
+        : null;
+    }
+  });
+  try {
+    const [first, second] = await Promise.all([
+      api.request('/details/coordinates/08MF005'),
+      api.request('/details/coordinates/08MF005')
+    ]);
+    assert.equal(first.status, 200);
+    assert.deepEqual(second.body, first.body);
+    assert.equal(lookups, 1, 'concurrent lookups share one query');
+
+    const cached = await api.request('/details/coordinates/08MF005', { headers: { 'If-None-Match': first.headers.etag } });
+    assert.equal(cached.status, 304);
+    assert.equal(lookups, 1);
+
+    assert.equal((await api.request('/details/coordinates/09ZZ999')).status, 404);
+    assert.equal((await api.request('/details/coordinates/09ZZ999')).status, 404);
+    assert.equal(lookups, 3, '404 responses are not cached');
+  } finally {
+    StationCoordinates.findOne = originalFindOne;
+  }
+});
+
+test('empty weather responses are retried and formatted weather views are cached', async () => {
+  const axios = require('axios');
+  const originalGet = axios.get;
+  const originalFind = StationCoordinates.findOne;
+  StationCoordinates.findOne = () => ({ lean: async () => ({ latitude: '49.38', longitude: '-121.45' }) });
+  let calls = 0;
+  const forecast = {
+    utc_offset_seconds: -28800,
+    timezone: 'America/Vancouver',
+    daily: {
+      time: Array.from({ length: 7 }, (_, i) => `2026-11-0${i + 1}`),
+      sunrise: Array.from({ length: 7 }, (_, i) => `2026-11-0${i + 1}T07:00`),
+      sunset: Array.from({ length: 7 }, (_, i) => `2026-11-0${i + 1}T16:30`),
+      weather_code: Array(7).fill(0),
+      daylight_duration: Array(7).fill(34200),
+      temperature_2m_max: Array(7).fill(12),
+      temperature_2m_min: Array(7).fill(4),
+      apparent_temperature_max: Array(7).fill(11),
+      apparent_temperature_min: Array(7).fill(3),
+      uv_index_max: Array(7).fill(2),
+      uv_index_clear_sky_max: Array(7).fill(3),
+      precipitation_sum: Array(7).fill(0),
+      rain_sum: Array(7).fill(0),
+      showers_sum: Array(7).fill(0),
+      snowfall_sum: Array(7).fill(0),
+      precipitation_probability_max: Array(7).fill(10),
+      wind_speed_10m_max: Array(7).fill(15),
+      wind_gusts_10m_max: Array(7).fill(25),
+      wind_direction_10m_dominant: Array(7).fill(180)
+    },
+    daily_units: { temperature_2m_max: '°C', apparent_temperature_max: '°C', rain_sum: 'mm', snowfall_sum: 'cm', wind_speed_10m_max: 'km/h' }
+  };
+  axios.get = async () => ({ data: ++calls === 1 ? '' : forecast });
+  try {
+    const empty = await api.request('/details/weather/weekly/08RETRY');
+    assert.equal(empty.status, 500);
+    assert.deepEqual(empty.body, { error: 'Error fetching weekly weather data' });
+
+    const gzipped = await api.request('/details/weather/weekly/08RETRY', { headers: { 'Accept-Encoding': 'gzip' } });
+    assert.equal(gzipped.status, 200);
+    assert.equal(gzipped.headers['content-encoding'], 'gzip');
+    assert.deepEqual(gzipped.body.temperature.max, Array(7).fill(12));
+    assert.equal(calls, 2);
+
+    const revalidated = await api.request('/details/weather/weekly/08RETRY', {
+      headers: { 'Accept-Encoding': 'gzip', 'If-None-Match': gzipped.headers.etag }
+    });
+    assert.equal(revalidated.status, 304);
+    assert.equal(calls, 2);
+  } finally {
+    axios.get = originalGet;
+    StationCoordinates.findOne = originalFind;
   }
 });

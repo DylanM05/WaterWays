@@ -1,6 +1,7 @@
 // Shared test helpers. Tests never touch MongoDB: models are swapped for in-memory stores.
 const crypto = require('crypto');
 const http = require('http');
+const { brotliDecompressSync, gunzipSync } = require('node:zlib');
 
 function matchesCondition(value, condition) {
   if (condition instanceof RegExp) return typeof value === 'string' && condition.test(value);
@@ -167,9 +168,12 @@ async function serve(app) {
       method,
       headers: payload === undefined ? headers : { 'Content-Type': 'application/json', ...headers }
     }, (res) => {
-      let text = '';
-      res.on('data', chunk => { text += chunk; });
+      const chunks = [];
+      res.on('data', chunk => { chunks.push(chunk); });
       res.on('end', () => {
+        const bytes = Buffer.concat(chunks);
+        const encoding = res.statusCode === 200 ? res.headers['content-encoding'] : null;
+        const text = (encoding === 'gzip' ? gunzipSync(bytes) : encoding === 'br' ? brotliDecompressSync(bytes) : bytes).toString();
         let json;
         try { json = JSON.parse(text); } catch { json = undefined; }
         resolve({ status: res.statusCode, headers: res.headers, text, body: json });
