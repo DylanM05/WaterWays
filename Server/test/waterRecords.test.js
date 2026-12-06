@@ -68,3 +68,24 @@ test('the endpoint rejects odd station IDs and reports upstream failures', async
   assert.equal((await call('BROKEN1')).status, 502);
   assert.deepEqual((await call('EMPTY01')).body, { stationId: 'EMPTY01', water_level: null, discharge: null });
 });
+
+test('concurrent cold requests for the same station share one in-flight upstream fetch', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  axios.get = async () => {
+    requests++;
+    await gate;
+    return { data: { features } };
+  };
+
+  const pending = Promise.all(Array.from({ length: 5 }, () => call('08MH024')));
+  release();
+  const responses = await pending;
+
+  assert.equal(requests, 1, 'all concurrent callers share one singleflight upstream fetch');
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.equal(response.body.stationId, '08MH024');
+    assert.equal(response.body.water_level.recordHigh.value, 10.162);
+  }
+});

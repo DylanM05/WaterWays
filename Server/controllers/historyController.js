@@ -1,12 +1,20 @@
+const { brotliCompress, constants: zlibConstants, gzip } = require('node:zlib');
+const { promisify } = require('node:util');
 const axios = require('axios');
 const StationArchive = require('../models/StationArchive');
 const StationData = require('../models/StationData');
 const { boundedCache } = require('../utilities/boundedCache');
+const { normalizeStationId } = require('../utilities/stationIds');
 const { cleanReadings, plausibleDischarge, plausibleLevel } = require('../utilities/waterQuality');
 const { dailyFromHourly } = require('../utilities/rollups');
 
+const gzipAsync = promisify(gzip);
+const brAsync = promisify(brotliCompress);
+const BR_OPTS = { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } };
+
 // Archives only change once a day, so an hour of caching costs little freshness.
-const historyCache = boundedCache({ stdTTL: 3600, maxKeys: 5000 });
+const historyCache = boundedCache({ stdTTL: 3600, maxKeys: 5000, useClones: false });
+const historyPending = new Map();
 
 const METRICS = ['water_level', 'discharge'];
 const INTERVALS = ['day', 'week', 'month', 'year', 'season'];
@@ -24,12 +32,76 @@ function weekKey(date) {
 }
 
 const round = value => Math.round(value * 1000) / 1000;
-const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 function parseDay(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? null : date;
+  return Number.isNaN(date.getTime()) || dayKey(date) !== value ? null : date;
+}
+
+/** Deduplicates concurrent loads for the same cache key and stores the result in a bounded cache. */
+function cachedLoad(cache, pending, key, load) {
+  const hit = cache.get(key);
+  if (hit !== undefined) return Promise.resolve(hit);
+  let inflight = pending.get(key);
+  if (!inflight) {
+    inflight = Promise.resolve()
+      .then(load)
+      .then(value => {
+        if (value !== undefined) cache.set(key, value);
+        return value;
+      })
+      .finally(() => pending.delete(key));
+    pending.set(key, inflight);
+  }
+  return inflight;
+}
+
+/** Serializes a JSON payload once and caches its Buffer, ETag, and lazily compressed encodings. */
+function encodeJson(value) {
+  const json = typeof value === 'string' ? value : JSON.stringify(value);
+  return { json, buf: Buffer.from(json), etag: null, gzip: null, br: null };
+}
+
+/** Serves a pre-encoded JSON entry with ETag/304 support and cached br/gzip compression. */
+async function sendEncoded(req, res, entry) {
+  if (!res.send) return res.json(JSON.parse(entry.json));
+  res.type?.('application/json');
+  const makeTag = req.app?.get?.('etag fn');
+  if (makeTag && !res.get?.('ETag')) res.set('ETag', entry.etag ??= makeTag(entry.buf));
+  const compressible = req.method === 'GET' && entry.buf.length >= 1024 && !res.get?.('Cache-Control')?.includes('no-transform');
+  if (compressible) res.vary?.('Accept-Encoding');
+  if (req.fresh) return res.status(304).end();
+
+  if (compressible) {
+    const enc = req.acceptsEncodings?.('br', 'gzip', 'deflate', 'identity');
+    if (enc === 'br' || enc === 'gzip') {
+      let compressed = entry[enc];
+      if (!compressed) {
+        compressed = (enc === 'br' ? brAsync(entry.buf, BR_OPTS) : gzipAsync(entry.buf))
+          .then(buf => {
+            entry[enc] = buf;
+            return buf;
+          })
+          .catch(() => {
+            entry[enc] = null;
+            return null;
+          });
+        entry[enc] = compressed;
+      }
+      if (!Buffer.isBuffer(compressed)) compressed = await compressed;
+      if (compressed) {
+        res.type?.('application/json; charset=utf-8');
+        res.set('Content-Encoding', enc);
+        // Cached JSON text compressed once and served as application/json; Helmet also sets nosniff.
+        // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
+        return res.send(compressed);
+      }
+    }
+  }
+  // Cached JSON text explicitly served as application/json; Helmet also sets nosniff.
+  // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
+  return res.send(req.acceptsEncodings ? entry.buf : entry.json);
 }
 
 /** Turns an archive record into a point, or null when the metric has no plausible value. */
@@ -51,17 +123,24 @@ function groupPoints(points, keyFor) {
   const groups = new Map();
   for (const point of points) {
     const key = keyFor(point.date);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(point);
+    let group = groups.get(key);
+    if (!group) {
+      group = { sum: 0, low: point.low, high: point.high, count: 0 };
+      groups.set(key, group);
+    }
+    group.sum += point.average;
+    if (point.low < group.low) group.low = point.low;
+    if (point.high > group.high) group.high = point.high;
+    group.count += 1;
   }
   return [...groups.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, members]) => ({
+    .map(([key, group]) => ({
       date: new Date(`${key}T00:00:00.000Z`),
-      average: mean(members.map(member => member.average)),
-      low: Math.min(...members.map(member => member.low)),
-      high: Math.max(...members.map(member => member.high)),
-      count: members.length
+      average: group.sum / group.count,
+      low: group.low,
+      high: group.high,
+      count: group.count
     }));
 }
 
@@ -69,16 +148,7 @@ function groupPoints(points, keyFor) {
  * Daily means from the daily archive, then from hourly figures (days 8–30), then from raw readings (the
  * last week). Together these cover roughly the last year; older history only exists as monthly means.
  */
-async function loadDays(stationId, metric, from, to) {
-  const [archived, hourly, raw] = await Promise.all([
-    StationArchive.find({ station_id: stationId, period: 'daily', date_time: { $gte: from, $lte: to } }).lean(),
-    StationArchive.find({ station_id: stationId, period: 'hourly', date_time: { $gte: from, $lte: to } }).sort({ date_time: 1 }).lean(),
-    StationData.find({ station_id: stationId, date_time: { $gte: from, $lte: to } })
-      .sort({ date_time: 1 })
-      .select('date_time water_level discharge -_id')
-      .lean()
-  ]);
-
+function buildDays(archived, hourly, raw, metric) {
   const days = new Map();
   for (const record of archived) {
     const point = archivePoint(record, metric);
@@ -89,9 +159,13 @@ async function loadDays(stationId, metric, from, to) {
     if (point && !days.has(dayKey(point.date))) days.set(dayKey(point.date), point);
   }
 
-  const rawPoints = cleanReadings(raw)
-    .filter(reading => reading[metric] !== null && reading[metric] !== undefined)
-    .map(reading => ({ date: reading.date_time, average: reading[metric], low: reading[metric], high: reading[metric] }));
+  const rawPoints = [];
+  for (const reading of cleanReadings(raw)) {
+    const value = reading[metric];
+    if (value !== null && value !== undefined) {
+      rawPoints.push({ date: reading.date_time, average: value, low: value, high: value });
+    }
+  }
   for (const point of groupPoints(rawPoints, dayKey)) {
     const key = dayKey(point.date);
     // A day already in the archive was rolled up from complete raw data.
@@ -102,14 +176,7 @@ async function loadDays(stationId, metric, from, to) {
 }
 
 /** Monthly means from the monthly archive, filled in with months built from daily means. */
-async function loadMonths(stationId, metric, from, to, days) {
-  const monthStart = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1));
-  const archived = await StationArchive.find({
-    station_id: stationId,
-    period: 'monthly',
-    date_time: { $gte: monthStart, $lte: to }
-  }).lean();
-
+function buildMonths(archived, days, metric) {
   const months = new Map();
   for (const record of archived) {
     const point = archivePoint(record, metric);
@@ -128,32 +195,41 @@ function seasonalPoints(months) {
   const byMonth = new Map();
   for (const point of months) {
     const month = point.date.getUTCMonth() + 1;
-    if (!byMonth.has(month)) byMonth.set(month, []);
-    byMonth.get(month).push(point);
+    let group = byMonth.get(month);
+    if (!group) {
+      group = { sum: 0, count: 0, lowest: point, highest: point };
+      byMonth.set(month, group);
+    }
+    group.sum += point.average;
+    group.count += 1;
+    if (point.average < group.lowest.average) group.lowest = point;
+    if (point.average > group.highest.average) group.highest = point;
   }
   return [...byMonth.entries()]
     .sort(([a], [b]) => a - b)
-    .map(([month, members]) => {
-      const lowest = members.reduce((min, point) => (point.average < min.average ? point : min));
-      const highest = members.reduce((max, point) => (point.average > max.average ? point : max));
-      return {
-        month,
-        average: round(mean(members.map(point => point.average))),
-        low: round(lowest.average),
-        high: round(highest.average),
-        lowYear: lowest.date.getUTCFullYear(),
-        highYear: highest.date.getUTCFullYear(),
-        count: members.length
-      };
-    });
+    .map(([month, group]) => ({
+      month,
+      average: round(group.sum / group.count),
+      low: round(group.lowest.average),
+      high: round(group.highest.average),
+      lowYear: group.lowest.date.getUTCFullYear(),
+      highYear: group.highest.date.getUTCFullYear(),
+      count: group.count
+    }));
 }
 
 function summarize(points) {
   if (!points.length) return null;
-  const lowest = points.reduce((min, point) => (point.low < min.low ? point : min));
-  const highest = points.reduce((max, point) => (point.high > max.high ? point : max));
+  let sum = 0;
+  let lowest = points[0];
+  let highest = points[0];
+  for (const point of points) {
+    sum += point.average;
+    if (point.low < lowest.low) lowest = point;
+    if (point.high > highest.high) highest = point;
+  }
   return {
-    average: round(mean(points.map(point => point.average))),
+    average: round(sum / points.length),
     low: round(lowest.low),
     lowDate: dayKey(lowest.date),
     high: round(highest.high),
@@ -169,19 +245,6 @@ const serialize = point => ({
   count: point.count
 });
 
-async function loadCoverage(stationId) {
-  const [earliest, latestRaw, latestArchive] = await Promise.all([
-    StationArchive.findOne({ station_id: stationId }).sort({ date_time: 1 }).select('date_time').lean(),
-    StationData.findOne({ station_id: stationId }).sort({ date_time: -1 }).select('date_time').lean(),
-    StationArchive.findOne({ station_id: stationId }).sort({ date_time: -1 }).select('date_time').lean()
-  ]);
-  const latest = latestRaw?.date_time || latestArchive?.date_time;
-  return {
-    earliest: earliest ? dayKey(earliest.date_time) : null,
-    latest: latest ? dayKey(latest) : null
-  };
-}
-
 /**
  * GET /details/water-history/:id?metric=water_level|discharge&interval=day|week|month|year|season&from=YYYY-MM-DD&to=YYYY-MM-DD
  *
@@ -190,9 +253,14 @@ async function loadCoverage(stationId) {
  * across the range, plus the most recent twelve months for comparison.
  */
 exports.getWaterHistory = async (req, res) => {
-  const stationId = req.params.id;
-  const metric = req.query.metric || 'water_level';
-  const interval = req.query.interval || 'month';
+  const stationId = normalizeStationId(req.params.id);
+  if (!stationId) {
+    return res.status(400).json({ error: 'Invalid station ID' });
+  }
+
+  const query = req.query || {};
+  const metric = query.metric || 'water_level';
+  const interval = query.interval || 'month';
 
   if (!METRICS.includes(metric)) {
     return res.status(400).json({ error: `metric must be one of ${METRICS.join(', ')}` });
@@ -202,12 +270,12 @@ exports.getWaterHistory = async (req, res) => {
   }
 
   const today = new Date(`${dayKey(new Date())}T00:00:00.000Z`);
-  const to = req.query.to ? parseDay(req.query.to) : today;
+  const to = query.to ? parseDay(query.to) : today;
   const dailyInterval = interval === 'day' || interval === 'week';
   const earliest = new Date(Date.UTC(1900, 0, 1));
   const defaultFrom = dailyInterval && to ? new Date(to.getTime() - 365 * DAY_MS) : earliest;
   // Nothing is archived before 1900, so earlier starts all share one cache entry.
-  const parsedFrom = req.query.from ? parseDay(req.query.from) : defaultFrom;
+  const parsedFrom = query.from ? parseDay(query.from) : defaultFrom;
   const from = parsedFrom && parsedFrom < earliest ? earliest : parsedFrom;
   if (!to || !from) {
     return res.status(400).json({ error: 'from and to must be dates formatted YYYY-MM-DD' });
@@ -222,49 +290,71 @@ exports.getWaterHistory = async (req, res) => {
   // Include the whole final day.
   const toInclusive = new Date(to.getTime() + DAY_MS - 1);
   const cacheKey = `${stationId}:${metric}:${interval}:${dayKey(from)}:${dayKey(to)}`;
-  const cached = historyCache.get(cacheKey);
-  if (cached) return res.json(cached);
 
   try {
-    const [days, coverage] = await Promise.all([
-      loadDays(stationId, metric, from, toInclusive),
-      loadCoverage(stationId)
-    ]);
+    const entry = await cachedLoad(historyCache, historyPending, cacheKey, async () => {
+      const monthStart = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1));
+      const [dailyArchived, hourlyArchived, raw, monthlyArchived, earliestRecord, latestRaw, latestArchive] = await Promise.all([
+        StationArchive.find({ station_id: stationId, period: 'daily', date_time: { $gte: from, $lte: toInclusive } }).lean(),
+        StationArchive.find({ station_id: stationId, period: 'hourly', date_time: { $gte: from, $lte: toInclusive } }).sort({ date_time: 1 }).lean(),
+        StationData.find({ station_id: stationId, date_time: { $gte: from, $lte: toInclusive } })
+          .sort({ date_time: 1 })
+          .select('date_time water_level discharge -_id')
+          .lean(),
+        dailyInterval
+          ? Promise.resolve([])
+          : StationArchive.find({
+              station_id: stationId,
+              period: 'monthly',
+              date_time: { $gte: monthStart, $lte: toInclusive }
+            }).lean(),
+        StationArchive.findOne({ station_id: stationId }).sort({ date_time: 1 }).select('date_time').lean(),
+        StationData.findOne({ station_id: stationId }).sort({ date_time: -1 }).select('date_time').lean(),
+        StationArchive.findOne({ station_id: stationId }).sort({ date_time: -1 }).select('date_time').lean()
+      ]);
 
-    let points;
-    let seasonal;
-    let recent;
-    if (interval === 'day') {
-      points = days;
-    } else if (interval === 'week') {
-      points = groupPoints(days, weekKey);
-    } else {
-      const months = await loadMonths(stationId, metric, from, toInclusive, days);
-      if (interval === 'month') {
-        points = months;
-      } else if (interval === 'year') {
-        points = groupPoints(months, yearKey);
+      const days = buildDays(dailyArchived, hourlyArchived, raw, metric);
+      const latest = latestRaw?.date_time || latestArchive?.date_time;
+      const coverage = {
+        earliest: earliestRecord ? dayKey(earliestRecord.date_time) : null,
+        latest: latest ? dayKey(latest) : null
+      };
+
+      let points;
+      let seasonal;
+      let recent;
+      if (interval === 'day') {
+        points = days;
+      } else if (interval === 'week') {
+        points = groupPoints(days, weekKey);
       } else {
-        points = months;
-        seasonal = seasonalPoints(months);
-        const recentStart = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() - 11, 1));
-        recent = months.filter(point => point.date >= recentStart).map(serialize);
+        const months = buildMonths(monthlyArchived, days, metric);
+        if (interval === 'month') {
+          points = months;
+        } else if (interval === 'year') {
+          points = groupPoints(months, yearKey);
+        } else {
+          points = months;
+          seasonal = seasonalPoints(months);
+          const recentStart = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() - 11, 1));
+          recent = months.filter(point => point.date >= recentStart).map(serialize);
+        }
       }
-    }
 
-    const body = {
-      stationId,
-      metric,
-      interval,
-      from: dayKey(from),
-      to: dayKey(to),
-      coverage,
-      summary: summarize(points),
-      points: interval === 'season' ? seasonal : points.map(serialize),
-      ...(interval === 'season' ? { recent } : {})
-    };
-    historyCache.set(cacheKey, body);
-    return res.json(body);
+      return encodeJson({
+        stationId,
+        metric,
+        interval,
+        from: dayKey(from),
+        to: dayKey(to),
+        coverage,
+        summary: summarize(points),
+        points: interval === 'season' ? seasonal : points.map(serialize),
+        ...(interval === 'season' ? { recent } : {})
+      });
+    });
+
+    return await sendEncoded(req, res, entry);
   } catch (error) {
     console.error('Error building water history:', error);
     return res.status(500).json({ error: 'Failed to load water history' });
@@ -274,7 +364,8 @@ exports.getWaterHistory = async (req, res) => {
 // Official yearly extremes from Environment Canada (HYDAT): each year's highest and lowest instantaneous
 // water level and flow, with the date. HYDAT is updated about once a year, so a day of caching is plenty.
 const ANNUAL_PEAKS_URL = 'https://api.weather.gc.ca/collections/hydrometric-annual-peaks/items';
-const recordsCache = boundedCache({ stdTTL: 24 * 60 * 60, maxKeys: 5000 });
+const recordsCache = boundedCache({ stdTTL: 24 * 60 * 60, maxKeys: 5000, useClones: false });
+const recordsPending = new Map();
 const PEAK_METRICS = { 'Water Level': 'water_level', Discharge: 'discharge' };
 
 function median(values) {
@@ -318,22 +409,20 @@ function summarizeAnnualPeaks(features) {
 
 /** GET /details/water-records/:id — official record highs and lows for a station (premium, like History). */
 exports.getWaterRecords = async (req, res) => {
-  const stationId = String(req.params.id || '').toUpperCase();
-  if (!/^[A-Z0-9]{5,10}$/.test(stationId)) {
+  const stationId = normalizeStationId(req.params.id);
+  if (!stationId) {
     return res.status(400).json({ error: 'Invalid station ID' });
   }
 
-  const cached = recordsCache.get(stationId);
-  if (cached) return res.json(cached);
-
   try {
-    const response = await axios.get(ANNUAL_PEAKS_URL, {
-      params: { STATION_NUMBER: stationId, limit: 10000, f: 'json', skipGeometry: true },
-      timeout: 30000
+    const entry = await cachedLoad(recordsCache, recordsPending, stationId, async () => {
+      const response = await axios.get(ANNUAL_PEAKS_URL, {
+        params: { STATION_NUMBER: stationId, limit: 10000, f: 'json', skipGeometry: true },
+        timeout: 30000
+      });
+      return encodeJson({ stationId, ...summarizeAnnualPeaks(response.data?.features || []) });
     });
-    const body = { stationId, ...summarizeAnnualPeaks(response.data?.features || []) };
-    recordsCache.set(stationId, body);
-    return res.json(body);
+    return await sendEncoded(req, res, entry);
   } catch (error) {
     console.error(`Failed to load annual peaks for ${stationId}:`, error.message);
     return res.status(502).json({ error: 'Records are unavailable right now' });

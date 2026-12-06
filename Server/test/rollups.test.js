@@ -1,11 +1,15 @@
 // Five-minute readings to hourly figures to daily figures, and the nightly roll-up that applies them.
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
+const { gunzipSync } = require('node:zlib');
+const express = require('express');
+const compression = require('compression');
 const StationData = require('../models/StationData');
 const StationArchive = require('../models/StationArchive');
 const { dailyFromHourly, hourlyFromReadings, readingsWithHourly } = require('../utilities/rollups');
 const { rollupDailyToMonthly, rollupHourlyToDaily, rollupRawToHourly } = require('../utilities/scheduler');
-const { fakeModel } = require('./helpers');
+const { fakeModel, serve } = require('./helpers');
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -160,4 +164,200 @@ test('every roll-up query starts with a station, so no date-only index is needed
   assert.ok(queries.length >= 6);
   for (const { method, filter } of queries) assert.equal(typeof filter.station_id, 'string', `${method} ${JSON.stringify(filter)}`);
   assert.equal(archive.some(figure => figure.period === 'daily' && figure.date_time < new Date(START)), false, 'old days deleted after their month is written');
+});
+
+const callHistory = (id, query) => new Promise(resolve => {
+  const { getWaterHistory } = require('../controllers/historyController');
+  const res = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { resolve({ status: this.statusCode, body }); }
+  };
+  getWaterHistory({ params: { id }, query }, res);
+});
+
+test('water history rejects rollover calendar dates and non-string date inputs', async () => {
+  for (const query of [
+    { interval: 'month', from: '2026-02-31', to: '2026-03-10' },
+    { interval: 'month', from: '2026-02-01', to: '2026-02-29' },
+    { interval: 'month', from: '2026-04-31', to: '2026-05-01' },
+    { interval: 'month', from: ['2026-01-01'], to: '2026-03-01' }
+  ]) {
+    const res = await callHistory('08MF091', query);
+    assert.equal(res.status, 400, `expected 400 for ${JSON.stringify(query)}`);
+  }
+
+  const leap = await callHistory('08MF091', { interval: 'month', from: '2024-02-29', to: '2024-03-01' });
+  assert.equal(leap.status, 200);
+  assert.equal(leap.body.from, '2024-02-29');
+  assert.equal(leap.body.to, '2024-03-01');
+});
+
+test('water history computes monthly, yearly and seasonal summaries and queries monthly archives in parallel', async () => {
+  const stationId = '08MF092';
+  archive.push(
+    { station_id: stationId, period: 'monthly', date_time: new Date('2024-01-01T00:00:00.000Z'), water_level: 2.0, water_level_min: 1.5, water_level_max: 2.5, sample_count: 31 },
+    { station_id: stationId, period: 'monthly', date_time: new Date('2024-06-01T00:00:00.000Z'), water_level: 5.0, water_level_min: 4.0, water_level_max: 6.2, sample_count: 30 },
+    { station_id: stationId, period: 'monthly', date_time: new Date('2025-01-01T00:00:00.000Z'), water_level: 3.0, water_level_min: 2.2, water_level_max: 3.6, sample_count: 31 },
+    { station_id: stationId, period: 'monthly', date_time: new Date('2025-06-01T00:00:00.000Z'), water_level: 4.0, water_level_min: 3.5, water_level_max: 4.8, sample_count: 30 },
+    // Daily points fill in 2025-07 which has no monthly archive row yet.
+    { station_id: stationId, period: 'daily', date_time: new Date('2025-07-01T00:00:00.000Z'), water_level: 3.0, water_level_min: 2.8, water_level_max: 3.4, sample_count: 288 },
+    { station_id: stationId, period: 'daily', date_time: new Date('2025-07-02T00:00:00.000Z'), water_level: 5.0, water_level_min: 4.2, water_level_max: 5.4, sample_count: 288 }
+  );
+
+  // Hold the daily query open until the monthly query has also been dispatched: proves Promise.all parallelism.
+  const originalFind = StationArchive.find;
+  let releaseDaily;
+  const dailyGate = new Promise(resolve => { releaseDaily = resolve; });
+  let monthlySeenBeforeDailyResolved = false;
+  let dailyResolved = false;
+  StationArchive.find = (filter) => {
+    const base = originalFind(filter);
+    if (filter.period === 'monthly') {
+      if (!dailyResolved) monthlySeenBeforeDailyResolved = true;
+      releaseDaily();
+      return base;
+    }
+    if (filter.period === 'daily') {
+      return {
+        lean: async () => {
+          await dailyGate;
+          dailyResolved = true;
+          return base.lean();
+        }
+      };
+    }
+    return base;
+  };
+
+  let monthlyRes;
+  try {
+    monthlyRes = await callHistory(stationId, { metric: 'water_level', interval: 'month', from: '2024-01-01', to: '2025-07-31' });
+  } finally {
+    StationArchive.find = originalFind;
+  }
+
+  assert.equal(monthlySeenBeforeDailyResolved, true, 'monthly archive query starts in parallel with daily query');
+  assert.equal(monthlyRes.status, 200);
+  assert.deepEqual(monthlyRes.body.coverage, { earliest: '2024-01-01', latest: '2025-07-02' });
+  assert.deepEqual(monthlyRes.body.points.map(p => [p.date, p.average, p.low, p.high, p.count]), [
+    ['2024-01-01', 2, 1.5, 2.5, 31],
+    ['2024-06-01', 5, 4, 6.2, 30],
+    ['2025-01-01', 3, 2.2, 3.6, 31],
+    ['2025-06-01', 4, 3.5, 4.8, 30],
+    ['2025-07-01', 4, 2.8, 5.4, 2]
+  ]);
+  assert.deepEqual(monthlyRes.body.summary, {
+    average: 3.6,
+    low: 1.5,
+    lowDate: '2024-01-01',
+    high: 6.2,
+    highDate: '2024-06-01'
+  });
+
+  const seasonalRes = await callHistory(stationId, { metric: 'water_level', interval: 'season', from: '2024-01-01', to: '2025-07-31' });
+  assert.equal(seasonalRes.status, 200);
+  assert.deepEqual(seasonalRes.body.points, [
+    { month: 1, average: 2.5, low: 2, high: 3, lowYear: 2024, highYear: 2025, count: 2 },
+    { month: 6, average: 4.5, low: 4, high: 5, lowYear: 2025, highYear: 2024, count: 2 },
+    { month: 7, average: 4, low: 4, high: 4, lowYear: 2025, highYear: 2025, count: 1 }
+  ]);
+  assert.deepEqual(seasonalRes.body.recent.map(p => p.date), ['2025-01-01', '2025-06-01', '2025-07-01']);
+
+  const yearlyRes = await callHistory(stationId, { metric: 'water_level', interval: 'year', from: '2024-01-01', to: '2025-07-31' });
+  assert.equal(yearlyRes.status, 200);
+  assert.deepEqual(yearlyRes.body.points, [
+    { date: '2024-01-01', average: 3.5, low: 1.5, high: 6.2, count: 2 },
+    { date: '2025-01-01', average: 3.667, low: 2.2, high: 5.4, count: 3 }
+  ]);
+});
+
+test('concurrent cold water history requests share one singleflight query batch', async () => {
+  const stationId = '08MF093';
+  archive.push({ station_id: stationId, period: 'monthly', date_time: new Date('2025-01-01T00:00:00.000Z'), water_level: 3.25, water_level_min: 2.9, water_level_max: 3.7, sample_count: 31 });
+
+  const originalFind = StationArchive.find;
+  let monthlyQueries = 0;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  StationArchive.find = (filter) => {
+    const base = originalFind(filter);
+    if (filter.period === 'monthly') {
+      monthlyQueries++;
+      return {
+        lean: async () => {
+          await gate;
+          return base.lean();
+        }
+      };
+    }
+    return base;
+  };
+
+  try {
+    const pending = Promise.all(
+      Array.from({ length: 5 }, () => callHistory(stationId, { metric: 'water_level', interval: 'month', from: '2025-01-01', to: '2025-01-31' }))
+    );
+    release();
+    const responses = await pending;
+    assert.equal(monthlyQueries, 1, 'all concurrent callers share one in-flight query batch');
+    for (const response of responses) {
+      assert.equal(response.status, 200);
+      assert.equal(response.body.points.length, 1);
+      assert.equal(response.body.points[0].average, 3.25);
+    }
+  } finally {
+    StationArchive.find = originalFind;
+  }
+});
+
+test('water history serves pre-encoded gzipped responses with ETag and 304 fast-path over HTTP', async () => {
+  const stationId = '08MF094';
+  for (let year = 2020; year <= 2024; year++) {
+    for (let month = 0; month < 12; month++) {
+      archive.push({
+        station_id: stationId,
+        period: 'monthly',
+        date_time: new Date(Date.UTC(year, month, 1)),
+        water_level: 2 + month * 0.25,
+        water_level_min: 1.5 + month * 0.2,
+        water_level_max: 2.5 + month * 0.3,
+        sample_count: 30
+      });
+    }
+  }
+
+  const { getWaterHistory } = require('../controllers/historyController');
+  const app = express();
+  app.use(compression());
+  app.get('/details/water-history/:id', getWaterHistory);
+  const server = await serve(app);
+
+  const rawGet = (path, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.request(server.base + path, { method: 'GET', headers }, (res) => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, buf: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
+  try {
+    const path = `/details/water-history/${stationId}?metric=water_level&interval=month&from=2020-01-01&to=2024-12-31`;
+    const first = await rawGet(path, { 'Accept-Encoding': 'gzip' });
+    assert.equal(first.status, 200);
+    assert.equal(first.headers['content-encoding'], 'gzip');
+    assert.match(first.headers['content-type'], /^application\/json/);
+    assert.ok(first.headers.etag, 'response includes ETag');
+    assert.match(first.headers.vary || '', /Accept-Encoding/i);
+    const parsed = JSON.parse(gunzipSync(first.buf).toString('utf8'));
+    assert.equal(parsed.points.length, 60);
+
+    const notModified = await rawGet(path, { 'Accept-Encoding': 'gzip', 'If-None-Match': first.headers.etag });
+    assert.equal(notModified.status, 304);
+    assert.equal(notModified.buf.length, 0);
+  } finally {
+    await server.close();
+  }
 });
