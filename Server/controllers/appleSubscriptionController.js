@@ -9,6 +9,11 @@ const DEFAULT_PRODUCT_IDS = [
   'ca.waterways.native.premium.monthly',
   'ca.waterways.native.premium.annual'
 ];
+const MAX_SIGNED_PAYLOAD_LENGTH = 100000;
+const MAX_SIGNED_TRANSACTION_LENGTH = 30000;
+const MAX_CONFLICT_RETRIES = 4;
+
+const appleDate = value => (Number.isFinite(value) && value > 0 ? new Date(value) : null);
 
 function allowedProductIds() {
   return (process.env.APPLE_SUBSCRIPTION_PRODUCT_IDS || DEFAULT_PRODUCT_IDS.join(','))
@@ -18,18 +23,17 @@ function allowedProductIds() {
 }
 
 async function getOrCreateAccount(userId) {
-  let account = await AppleSubscriptionAccount.findOne({ userId });
-  if (account) return account;
+  const existing = await AppleSubscriptionAccount.findOne({ userId }).lean();
+  if (existing) return existing;
 
   try {
-    account = await AppleSubscriptionAccount.create({
+    return await AppleSubscriptionAccount.create({
       userId,
       appAccountToken: crypto.randomUUID()
     });
-    return account;
   } catch (error) {
     if (error.code !== 11000) throw error;
-    return AppleSubscriptionAccount.findOne({ userId });
+    return AppleSubscriptionAccount.findOne({ userId }).lean();
   }
 }
 
@@ -38,9 +42,11 @@ const DEFAULT_ROOT_CA_PATH = path.join(__dirname, '..', 'certs', 'AppleRootCA-G3
 let cachedVerifiers;
 
 /**
- * Builds one verifier per environment Apple may sign for. The library does not check signatures for
- * Xcode and local-testing transactions, so those are only accepted when explicitly enabled for local
- * development; otherwise anyone could forge a transaction and grant themselves premium.
+ * Builds one verifier per environment Apple may sign for. Production is tried first when APPLE_APP_ID
+ * is configured so live App Store purchases do not pay a failed Sandbox signature check first. The library
+ * does not check signatures for Xcode and local-testing transactions, so those are only accepted when
+ * explicitly enabled for local development; otherwise anyone could forge a transaction and grant themselves
+ * premium.
  */
 function createVerifiers() {
   if (cachedVerifiers) return cachedVerifiers;
@@ -51,12 +57,13 @@ function createVerifiers() {
   const appAppleId = process.env.APPLE_APP_ID ? Number(process.env.APPLE_APP_ID) : undefined;
   const allowUnsignedTesting = AppleSubscription.allowsUnsignedTesting();
 
-  const environments = [Environment.SANDBOX];
+  const environments = [];
   if (Number.isInteger(appAppleId)) {
     environments.push(Environment.PRODUCTION);
   } else {
     console.error('APPLE_APP_ID is not set; App Store (production) purchases will be rejected until it is configured.');
   }
+  environments.push(Environment.SANDBOX);
   if (allowUnsignedTesting) {
     console.warn('APPLE_ALLOW_UNSIGNED_TESTING is enabled; unsigned Xcode StoreKit transactions are accepted.');
     environments.push(Environment.XCODE, Environment.LOCAL_TESTING);
@@ -88,7 +95,41 @@ function verifyTransaction(signedTransaction) {
   return verifyWithAnyEnvironment(verifier => verifier.verifyAndDecodeTransaction(signedTransaction));
 }
 
-async function persistVerifiedTransaction(transaction, userId, account) {
+function verifyNotification(signedPayload) {
+  return verifyWithAnyEnvironment(verifier => verifier.verifyAndDecodeNotification(signedPayload));
+}
+
+/**
+ * Extracts a refund or refund-reversal update and its independent ordering timestamp (`refundEventAt`).
+ * Ordinary purchase verifications without a revocation return null so they never clear or overwrite refund state.
+ */
+function refundState(transaction, notification) {
+  const reversed = notification?.notificationType === 'REFUND_REVERSED';
+  const revocationDate = reversed ? null : appleDate(transaction.revocationDate);
+  if (!reversed && !revocationDate) return null;
+  const refundEventAt = appleDate(notification?.signedDate) || appleDate(transaction.signedDate) || revocationDate;
+  return refundEventAt ? { revocationDate, refundEventAt } : null;
+}
+
+/**
+ * Applies a refund or refund-reversal only when its timestamp is strictly newer than the stored refund event,
+ * or — for legacy rows without `refundEventAt` — newer than any stored `revocationDate`.
+ */
+async function updateRefund(filter, state) {
+  const result = await AppleSubscription.updateOne(
+    {
+      ...filter,
+      $or: [
+        { refundEventAt: { $type: 'date', $lt: state.refundEventAt } },
+        { refundEventAt: null, $or: [{ revocationDate: null }, { revocationDate: { $lt: state.refundEventAt } }] }
+      ]
+    },
+    { $set: state }
+  );
+  return result.matchedCount > 0;
+}
+
+async function persistVerifiedTransaction(transaction, userId, account, notification) {
   if (!account || transaction.appAccountToken?.toLowerCase() !== account.appAccountToken.toLowerCase()) {
     throw new Error('Transaction app account token mismatch');
   }
@@ -102,113 +143,130 @@ async function persistVerifiedTransaction(transaction, userId, account) {
     throw new Error('Apple transaction is missing required identifiers');
   }
 
-  const existingOwner = await AppleSubscription.findOne({ originalTransactionId: transaction.originalTransactionId });
-  if (existingOwner && existingOwner.userId !== userId) {
-    throw new Error('Apple subscription is linked to another WaterWays account');
-  }
-
-  const existingTransaction = await AppleSubscription.findOne({ transactionId: transaction.transactionId });
-  if (existingTransaction && existingTransaction.userId !== userId) {
-    throw new Error('Apple transaction is linked to another WaterWays account');
-  }
-
-  const expiresAt = transaction.expiresDate ? new Date(transaction.expiresDate) : null;
-  const revocationDate = transaction.revocationDate ? new Date(transaction.revocationDate) : null;
-  const purchaseDate = transaction.purchaseDate ? new Date(transaction.purchaseDate) : null;
-  const signedDate = transaction.signedDate ? new Date(transaction.signedDate) : null;
+  const { originalTransactionId, transactionId, productId, environment } = transaction;
+  const identity = { originalTransactionId, transactionId, userId };
+  const purchaseDate = appleDate(transaction.purchaseDate);
+  const signedDate = appleDate(transaction.signedDate);
+  const expiresAt = appleDate(transaction.expiresDate);
+  const state = refundState(transaction, notification);
   const fields = {
-    userId,
-    originalTransactionId: transaction.originalTransactionId,
-    transactionId: transaction.transactionId,
-    productId: transaction.productId,
+    ...identity,
+    productId,
     appAccountToken: account.appAccountToken,
     purchaseDate,
     signedDate,
     expiresAt,
-    revocationDate,
-    environment: transaction.environment
+    environment
   };
+  const initialRefund = state || { revocationDate: null, refundEventAt: null };
 
-  // First purchase: insert only, so a notification that stored the row first is never overwritten.
-  if (!existingOwner) {
-    await AppleSubscription.findOneAndUpdate(
-      { originalTransactionId: transaction.originalTransactionId },
-      { $setOnInsert: fields },
-      { upsert: true, new: true, runValidators: true }
-    );
-    return true;
+  for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
+    const existing = await AppleSubscription.findOne({ originalTransactionId }).lean();
+    if (existing && existing.userId !== userId) {
+      throw new Error('Apple subscription is linked to another WaterWays account');
+    }
+
+    const sameTransaction = existing?.transactionId === transactionId;
+    if (!sameTransaction) {
+      const existingTransaction = await AppleSubscription.findOne({ transactionId }).lean();
+      if (existingTransaction && existingTransaction.userId !== userId) {
+        throw new Error('Apple transaction is linked to another WaterWays account');
+      }
+    }
+
+    try {
+      // First purchase: insert directly and retry if a concurrent verification or notification inserted first.
+      if (!existing) {
+        await AppleSubscription.create({ ...fields, ...initialRefund });
+        return;
+      }
+
+      // Apple keeps one original transaction ID per subscriber, across renewals, plan changes and resubscribing
+      // after a refund, so the newest purchase decides access, not the latest expiry; older transactions arriving
+      // late are ignored.
+      if (!sameTransaction && existing.purchaseDate && !(purchaseDate > existing.purchaseDate)) {
+        return;
+      }
+
+      // Optimistically pin the read row so concurrent updates retry cleanly. Same-transaction updates never
+      // touch revocationDate/refundEventAt here so ordinary verifications can never clear a recorded refund.
+      if (!sameTransaction || !existing.signedDate || signedDate > existing.signedDate) {
+        const result = await AppleSubscription.updateOne(
+          {
+            originalTransactionId,
+            userId,
+            transactionId: existing.transactionId,
+            signedDate: existing.signedDate ?? null,
+            purchaseDate: existing.purchaseDate ?? null
+          },
+          { $set: sameTransaction ? fields : { ...fields, ...initialRefund } },
+          { runValidators: true }
+        );
+        if (!result.matchedCount) continue;
+      }
+
+      if (sameTransaction && state) {
+        await updateRefund(identity, state);
+      }
+      return;
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      const owner = await AppleSubscription.findOne({ transactionId }).lean();
+      if (owner && owner.userId !== userId) {
+        throw new Error('Apple transaction is linked to another WaterWays account');
+      }
+      if (owner && owner.originalTransactionId !== originalTransactionId) {
+        throw error;
+      }
+    }
   }
 
-  // Updates to the stored transaction itself apply only when signed no earlier than what is stored, and
-  // never clear a refund, so replaying a saved pre-refund payload or a late notification can't restore access.
-  if (existingOwner.transactionId === transaction.transactionId) {
-    if (!revocationDate) delete fields.revocationDate;
-    const result = await AppleSubscription.updateOne(
-      {
-        originalTransactionId: transaction.originalTransactionId,
-        transactionId: transaction.transactionId,
-        userId,
-        signedDate: existingOwner.signedDate ? { $lte: signedDate } : null
-      },
-      { $set: fields },
-      { runValidators: true }
-    );
-    return result.matchedCount > 0;
-  }
-
-  // Apple keeps one original transaction ID per subscriber, across renewals, plan changes and resubscribing
-  // after a refund, so the newest purchase decides access, not the latest expiry; older transactions arriving
-  // late are ignored. The filter pins the row that was read, so a concurrent newer write wins.
-  const newerPurchase = !existingOwner.purchaseDate || (purchaseDate && purchaseDate > existingOwner.purchaseDate);
-  if (!newerPurchase) return false;
-  const result = await AppleSubscription.updateOne(
-    { originalTransactionId: transaction.originalTransactionId, transactionId: existingOwner.transactionId, userId },
-    { $set: fields },
-    { runValidators: true }
+  throw Object.assign(
+    new Error('Apple subscription changed during verification; retry'),
+    { code: 'APPLE_SUBSCRIPTION_CONFLICT' }
   );
-  return result.matchedCount > 0;
 }
 
 /**
- * Applies a refund to a subscription this user already owns. A refund can only remove access, so it is
- * accepted even when the transaction's app account token is missing (StoreKit testing omits it on refunds).
+ * Applies a refund or refund-reversal to a subscription this user already owns. Accepted even when the
+ * transaction's app account token is missing (StoreKit testing omits it on refunds).
  */
-async function revokeOwnedSubscription(transaction, userId) {
-  if (!transaction.revocationDate || !transaction.originalTransactionId) return false;
+async function revokeOwnedSubscription(transaction, userId, notification) {
+  const state = refundState(transaction, notification);
+  if (!state || !transaction.originalTransactionId || !transaction.transactionId) return false;
   // Match the exact transaction so a late refund of an older purchase can't revoke a newer one.
-  const result = await AppleSubscription.updateOne(
-    { originalTransactionId: transaction.originalTransactionId, transactionId: transaction.transactionId, userId },
-    { $set: { revocationDate: new Date(transaction.revocationDate) } }
-  );
-  return result.matchedCount > 0;
+  const filter = { originalTransactionId: transaction.originalTransactionId, transactionId: transaction.transactionId, userId };
+  return await updateRefund(filter, state) || Boolean(await AppleSubscription.exists(filter));
 }
 
 exports.handleServerNotification = async (req, res) => {
   try {
     const signedPayload = req.body?.signedPayload;
-    if (typeof signedPayload !== 'string') {
+    if (typeof signedPayload !== 'string' || !signedPayload || signedPayload.length > MAX_SIGNED_PAYLOAD_LENGTH) {
       return res.status(400).json({ error: 'Apple signedPayload is required' });
     }
 
     const notification = await verifyNotification(signedPayload);
     const signedTransaction = notification.data?.signedTransactionInfo;
-    if (!signedTransaction) return res.status(200).json({ received: true });
-
-    const transaction = await verifyTransaction(signedTransaction);
-    const account = transaction.appAccountToken
-      ? await AppleSubscriptionAccount.findOne({ appAccountToken: transaction.appAccountToken.toLowerCase() })
-      : null;
-    if (!account) {
-      const owner = await AppleSubscription.findOne({ originalTransactionId: transaction.originalTransactionId }).lean();
-      if (owner) await revokeOwnedSubscription(transaction, owner.userId);
+    if (typeof signedTransaction !== 'string' || !signedTransaction) {
       return res.status(200).json({ received: true });
     }
 
-    await persistVerifiedTransaction(transaction, account.userId, account);
+    const transaction = await verifyTransaction(signedTransaction);
+    const account = transaction.appAccountToken
+      ? await AppleSubscriptionAccount.findOne({ appAccountToken: transaction.appAccountToken.toLowerCase() }).lean()
+      : null;
+    if (!account) {
+      const owner = await AppleSubscription.findOne({ originalTransactionId: transaction.originalTransactionId }).lean();
+      if (owner) await revokeOwnedSubscription(transaction, owner.userId, notification);
+      return res.status(200).json({ received: true });
+    }
+
+    await persistVerifiedTransaction(transaction, account.userId, account, notification);
 
     // Tracks whether the subscriber turned off auto-renew, so the app can show "access through" instead of "renews".
     const signedRenewalInfo = notification.data?.signedRenewalInfo;
-    if (signedRenewalInfo) {
+    if (typeof signedRenewalInfo === 'string' && signedRenewalInfo) {
       const renewalInfo = await verifyWithAnyEnvironment(verifier => verifier.verifyAndDecodeRenewalInfo(signedRenewalInfo));
       if (renewalInfo.originalTransactionId === transaction.originalTransactionId && typeof renewalInfo.autoRenewStatus === 'number') {
         await AppleSubscription.updateOne(
@@ -220,13 +278,11 @@ exports.handleServerNotification = async (req, res) => {
     return res.status(200).json({ received: true });
   } catch (error) {
     console.error('Apple server notification verification failed:', error);
-    return res.status(400).json({ error: 'Apple notification could not be verified' });
+    return res.status(error.code === 'APPLE_SUBSCRIPTION_CONFLICT' ? 503 : 400).json({
+      error: 'Apple notification could not be verified'
+    });
   }
 };
-
-function verifyNotification(signedPayload) {
-  return verifyWithAnyEnvironment(verifier => verifier.verifyAndDecodeNotification(signedPayload));
-}
 
 exports.getAccountToken = async (req, res) => {
   try {
@@ -246,12 +302,12 @@ exports.verifyTransaction = async (req, res) => {
     const userId = req.userId;
     const signedTransaction = req.body?.signedTransaction;
     if (!userId) return res.status(401).json({ error: 'Authentication required' });
-    if (typeof signedTransaction !== 'string' || signedTransaction.length > 30000) {
+    if (typeof signedTransaction !== 'string' || !signedTransaction || signedTransaction.length > MAX_SIGNED_TRANSACTION_LENGTH) {
       return res.status(400).json({ error: 'A valid signed transaction is required' });
     }
 
     const transaction = await verifyTransaction(signedTransaction);
-    const account = await AppleSubscriptionAccount.findOne({ userId });
+    const account = await AppleSubscriptionAccount.findOne({ userId }).lean();
     if (!account || transaction.appAccountToken?.toLowerCase() !== account.appAccountToken.toLowerCase()) {
       if (await revokeOwnedSubscription(transaction, userId)) {
         return res.json({ success: true, productId: transaction.productId, revoked: true });
@@ -272,7 +328,9 @@ exports.verifyTransaction = async (req, res) => {
         ? 'transaction ID is already stored for a different subscription (Xcode reuses IDs after test transactions are deleted)'
         : error.message;
       console.warn(`Could not store Apple transaction ${transaction.transactionId} (${transaction.environment}) for ${userId}: ${detail}`);
-      return res.status(400).json({ error: 'Apple transaction could not be stored' });
+      return res.status(error.code === 'APPLE_SUBSCRIPTION_CONFLICT' ? 503 : 400).json({
+        error: 'Apple transaction could not be stored'
+      });
     }
 
     return res.json({ success: true, productId: transaction.productId });

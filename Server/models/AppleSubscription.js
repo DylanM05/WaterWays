@@ -12,6 +12,8 @@ const appleSubscriptionSchema = new mongoose.Schema({
   appAccountToken: { type: String, required: true },
   expiresAt: { type: Date, default: null },
   revocationDate: { type: Date, default: null },
+  // When Apple signed the latest refund or refund-reversal event; ordered independently of purchase payloads.
+  refundEventAt: { type: Date, default: null },
   // From App Store Server Notifications; null until Apple reports it.
   autoRenewEnabled: { type: Boolean, default: null },
   environment: { type: String, required: true }
