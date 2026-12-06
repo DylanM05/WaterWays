@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { splitStationName } = require('../utilities/riverNames');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
-const { cleanReadings } = require('../utilities/waterQuality');
+const { cleanReadings, median } = require('../utilities/waterQuality');
 const { boundedCache } = require('../utilities/boundedCache');
 
 test('splits station names into the waterbody and the station\'s place on it', () => {
@@ -67,6 +67,32 @@ test('removes sentinel values and isolated spikes from readings', () => {
   assert.equal(cleaned[10].water_level, null);
   assert.equal(cleaned[20].water_level, null);
   assert.equal(cleaned[15].water_level, readings[15].water_level);
+  assert.equal(cleaned[15], readings[15], 'unchanged readings are reused without cloning');
+  assert.notEqual(cleaned[20], readings[20], 'modified readings are cloned rather than mutated in place');
+  assert.equal(readings[20].water_level, 9.5, 'original input reading is not mutated');
+});
+
+test('median handles odd/even unsorted inputs without mutating them and cleanReadings preserves step changes', () => {
+  const input = [10, -2, 4, 1];
+  assert.equal(median(input), 2.5);
+  assert.deepEqual(input, [10, -2, 4, 1]);
+  assert.equal(median([9, 1, 5]), 5);
+
+  const start = Date.UTC(2026, 9, 1);
+  // A sustained step change (e.g. dam release) survives; readings with both metrics invalid are dropped.
+  const readings = Array.from({ length: 30 }, (_, index) => ({
+    date_time: new Date(start + index * 5 * 60 * 1000),
+    water_level: index < 15 ? 2.0 : 5.0,
+    discharge: index === 0 ? 99999 : 100
+  }));
+  readings[0].water_level = -99999; // both water_level and discharge are sentinels -> dropped
+  readings[5].water_level = undefined; // normalized to null (cloned, not reused)
+  const cleaned = cleanReadings(readings);
+  assert.equal(cleaned.length, 29);
+  assert.equal(cleaned[4].water_level, null);
+  assert.equal(readings[5].water_level, undefined);
+  assert.equal(cleaned[14].water_level, 5.0, 'step change is kept');
+  assert.deepEqual(cleanReadings([]), []);
 });
 
 test('a bounded cache keeps its entries under maxKeys and its strings under maxBytes', () => {

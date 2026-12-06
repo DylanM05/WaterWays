@@ -70,6 +70,48 @@ test('charts get hourly figures at the middle of each hour, only where readings 
   assert.deepEqual(series.map(point => [point.date_time.toISOString().slice(11, 16), point.water_level]), [['00:30', 0], ['01:30', 1], ['02:05', 3]]);
 });
 
+test('rollups sort interleaved out-of-order buckets and handle large groups without stack overflow', () => {
+  const interleaved = [
+    { date_time: new Date(START), water_level: 1, discharge: 10 },
+    { date_time: new Date(START + 2 * HOUR), water_level: 5, discharge: 50 },
+    { date_time: new Date(START + 5 * MINUTE), water_level: 3, discharge: 30 },
+    { date_time: new Date(START + HOUR), water_level: 2, discharge: null }
+  ];
+  const hours = hourlyFromReadings(interleaved);
+  assert.deepEqual(hours.map(h => h.date_time.getTime()), [START, START + HOUR, START + 2 * HOUR]);
+  assert.equal(hours[0].water_level, 2);
+  assert.equal(hours[0].water_level_min, 1);
+  assert.equal(hours[0].water_level_max, 3);
+  assert.equal(hours[1].discharge, null);
+  assert.equal(hours[1].discharge_min, null);
+  assert.equal(hours[1].discharge_max, null);
+  assert.equal(hours[1].discharge_count, 0);
+
+  // Legacy hourly docs without per-metric counts/min/max fall back to sample_count and metric value.
+  const [legacyDay] = dailyFromHourly([
+    { date_time: new Date(START + 2 * HOUR), water_level: 6, discharge: 20, sample_count: 3 },
+    { date_time: new Date(START), water_level: 2, discharge: null, sample_count: 1 }
+  ]);
+  assert.equal(legacyDay.water_level, 5);
+  assert.equal(legacyDay.water_level_min, 2);
+  assert.equal(legacyDay.water_level_max, 6);
+  assert.equal(legacyDay.water_level_count, 4);
+  assert.equal(legacyDay.discharge, 20);
+  assert.equal(legacyDay.discharge_count, 3);
+
+  // 150,000 readings in a single bucket would overflow Math.min(...values) argument stack.
+  const large = Array.from({ length: 150000 }, (_, i) => ({
+    date_time: new Date(START + (i % 3600) * 1000),
+    water_level: i * 0.001,
+    discharge: null
+  }));
+  const [bucket] = hourlyFromReadings(large);
+  assert.equal(bucket.sample_count, 150000);
+  assert.equal(bucket.water_level_min, 0);
+  close(bucket.water_level_max, 149.999);
+  close(bucket.water_level, 74.9995);
+});
+
 let raw;
 let archive;
 beforeEach(() => {
