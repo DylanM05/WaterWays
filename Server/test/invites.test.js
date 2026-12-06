@@ -36,11 +36,14 @@ beforeEach(() => {
     { userId: 'user_revoked', status: true },
     { userId: 'user_revoked', status: false }
   ]);
-  invites = fakeModel(InviteLink, [{ code: CODE, createdBy: 'user_admin', isRedeemed: false, redeemedBy: null }]);
+  invites = fakeModel(InviteLink, [{
+    code: CODE, createdBy: 'user_admin', isRedeemed: false, redeemedBy: null, createdAt: new Date()
+  }]);
   lifetime = fakeModel(LifetimePremium);
   InviteLink.create = async (doc) => {
-    invites.push({ isRedeemed: false, redeemedBy: null, ...doc });
-    return doc;
+    const created = { isRedeemed: false, redeemedBy: null, createdAt: new Date(), ...doc };
+    invites.push(created);
+    return created;
   };
 });
 
@@ -106,12 +109,30 @@ test('existing lifetime members are turned away without using up the code', asyn
   assert.equal(invites[0].isRedeemed, false);
 });
 
-test('a failed grant releases the code', async () => {
+test('a failed grant releases the code only if still claimed by the same user', async () => {
   LifetimePremium.create = async () => { throw new Error('database unavailable'); };
   const response = await api.request('/inv/redeem', { method: 'POST', headers: as('user_member'), body: { code: CODE } });
   assert.equal(response.status, 500);
   assert.equal(invites[0].isRedeemed, false);
   assert.equal(invites[0].redeemedBy, null);
+
+  // If another owner now holds the code by the time rollback runs, rollback must not clear their claim.
+  LifetimePremium.create = async () => {
+    invites[0].redeemedBy = 'user_other';
+    throw new Error('database unavailable');
+  };
+  const scoped = await api.request('/inv/redeem', { method: 'POST', headers: as('user_member'), body: { code: CODE } });
+  assert.equal(scoped.status, 500);
+  assert.equal(invites[0].isRedeemed, true);
+  assert.equal(invites[0].redeemedBy, 'user_other');
+});
+
+test('expired invite links are rejected at query time even before TTL deletion', async () => {
+  invites[0].createdAt = new Date(Date.now() - (InviteLink.INVITE_LIFETIME_SECONDS + 60) * 1000);
+  const response = await api.request('/inv/redeem', { method: 'POST', headers: as('user_member'), body: { code: CODE } });
+  assert.equal(response.status, 404);
+  assert.equal(invites[0].isRedeemed, false);
+  assert.equal(lifetime.length, 0);
 });
 
 test('new 32-character codes redeem, as do the older 12-character ones', async () => {

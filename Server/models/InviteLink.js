@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 
+const INVITE_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
+
 const inviteLinkSchema = new mongoose.Schema({
   code: {
     type: String,
@@ -8,7 +10,8 @@ const inviteLinkSchema = new mongoose.Schema({
   },
   createdBy: {
     type: String,
-    required: true
+    required: true,
+    index: true
   },
   isRedeemed: {
     type: Boolean,
@@ -16,13 +19,16 @@ const inviteLinkSchema = new mongoose.Schema({
   },
   redeemedBy: {
     type: String,
-    default: null
+    default: null,
+    index: { sparse: true }
   },
   createdAt: {
     type: Date,
     default: Date.now,
-    expires: '30d' 
+    expires: INVITE_LIFETIME_SECONDS
   }
 });
+
+inviteLinkSchema.statics.INVITE_LIFETIME_SECONDS = INVITE_LIFETIME_SECONDS;
 
 module.exports = mongoose.model('InviteLink', inviteLinkSchema);

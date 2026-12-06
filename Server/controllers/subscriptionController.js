@@ -73,18 +73,18 @@ async function bestSubscription(customerId) {
   return premium[0] || null;
 }
 
-// When the paid period ends, in Unix seconds, or null. Since API version 2025-03-31.basil it is on each
+// When the paid period ends, as a Date, or null. Since API version 2025-03-31.basil it is on each
 // subscription item; older versions (a webhook endpoint pinned to one, say) put it on the subscription.
-function periodEnd(subscription) {
+function subscriptionPeriodEnd(subscription) {
   const itemEnd = subscription?.items?.data?.[0]?.current_period_end;
-  if (typeof itemEnd === 'number' && itemEnd) return itemEnd;
-  const subscriptionEnd = subscription?.current_period_end;
-  if (typeof subscriptionEnd === 'number' && subscriptionEnd) return subscriptionEnd;
-  return null;
+  const seconds = Number.isFinite(itemEnd) && itemEnd ? itemEnd : subscription?.current_period_end;
+  if (!Number.isFinite(seconds) || !seconds) return null;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date : null;
 }
 
 // Stripe rejects metadata values over 500 characters, which would make cancelling fail.
-const cancellationReason = reason => (reason == null ? '' : String(reason)).slice(0, 500);
+const cancellationReason = reason => (reason == null ? '' : String(reason)).trim().slice(0, 500);
 
 // One handler per plan; priceSetting names the env variable holding the Stripe price ID.
 const checkoutSession = (priceSetting) => async (req, res) => {
@@ -158,10 +158,14 @@ exports.createAnnualCheckoutSession = checkoutSession('STRIPE_ANUAL_PRICE_ID');
 exports.checkSubscriptionStatus = async (req, res) => {
   try {
     const { userId } = req;
-    
+
+    const [lifetimePremium, appleSubscription, customerMap] = await Promise.all([
+      LifetimePremium.exists({ userId }),
+      AppleSubscription.findOne(AppleSubscription.activeFilter(userId)).sort({ expiresAt: -1 }).lean(),
+      CustomerMap.findOne({ userId }).lean()
+    ]);
+
     // Check for lifetime premium access first
-    const lifetimePremium = await LifetimePremium.findOne({ userId });
-    
     if (lifetimePremium) {
       return res.json({
         subscribed: true,
@@ -169,9 +173,6 @@ exports.checkSubscriptionStatus = async (req, res) => {
         source: 'lifetime',
       });
     }
-
-    const appleSubscription = await AppleSubscription.findOne(AppleSubscription.activeFilter(userId))
-      .sort({ expiresAt: -1 });
 
     if (appleSubscription) {
       const productId = appleSubscription.productId.toLowerCase();
@@ -184,10 +185,7 @@ exports.checkSubscriptionStatus = async (req, res) => {
         cancelAtPeriodEnd: appleSubscription.autoRenewEnabled === false
       });
     }
-    
-    // Find customer mapping
-    const customerMap = await CustomerMap.findOne({ userId });
-    
+
     // If no customer mapping exists or there's no Stripe customer ID, return free plan immediately
     if (!customerMap || !customerMap.stripeCustomerId) {
       return res.json({
@@ -259,7 +257,7 @@ async function handleDispute(dispute) {
 // created for them (metadata.userId), or the one already stored for them. Payment Links and pricing
 // tables let the buyer choose client_reference_id, so that alone proves nothing.
 async function customerBelongsToUser(customerId, userId) {
-  const existing = await CustomerMap.findOne({ userId });
+  const existing = await CustomerMap.findOne({ userId }).lean();
   if (existing && existing.stripeCustomerId === customerId) return true;
   const customer = await stripe.customers.retrieve(customerId);
   return Boolean(customer && !customer.deleted && customer.metadata?.userId === userId);
@@ -299,42 +297,37 @@ exports.processWebhookEvent = async (event) => {
     }
 
     // Get customer ID from the event
-    const { customer: customerId } = event.data.object;
+    const obj = event.data?.object || {};
+    const customerId = obj.customer;
+
+    // Standalone one-off payment intents have no Stripe customer; acknowledge so Stripe doesn't retry them.
+    if (customerId == null && event.type.startsWith('payment_intent.')) {
+      return true;
+    }
 
     if (!customerId || typeof customerId !== 'string') {
-      // Nothing to sync (a payment without a customer, say), and a retry can't change that, so it counts as
-      // handled. Only the event's id and type: the object can hold emails and billing details.
+      // Nothing to sync, and a retry can't change that, so it counts as handled.
+      // Only log the event's id and type: the object can hold emails and billing details.
       console.warn(`⏭️ No customer in webhook event ${event.id} (${event.type}); nothing to sync`);
       return true;
     }
 
     // For checkout.session.completed events, create customer mapping if it doesn't exist
     if (event.type === 'checkout.session.completed') {
-      const session = event.data.object;
+      const session = obj;
       const userId = session.client_reference_id || session.metadata?.userId;
 
-      if (userId && !(await customerBelongsToUser(customerId, userId))) {
-        // Not retried; the sync below only touches whoever already owns this customer.
-        console.error(`❌ Checkout ${session.id}: customer ${customerId} doesn't belong to user ${userId}; mapping left as it is`);
-      } else if (userId) {
-        console.log(`Creating or updating customer mapping for userId: ${userId}, stripeCustomerId: ${customerId}`);
-
-        // Try to find existing mapping
-        let customerMap = await CustomerMap.findOne({ userId });
-
-        if (customerMap) {
-          // Update existing mapping
-          customerMap.stripeCustomerId = customerId;
-          await customerMap.save();
-          console.log(`Updated existing customer mapping for user: ${userId}`);
+      if (typeof userId === 'string' && userId) {
+        if (!(await customerBelongsToUser(customerId, userId))) {
+          // Not retried; the sync below only touches whoever already owns this customer.
+          console.error(`❌ Checkout ${session.id}: customer ${customerId} doesn't belong to user ${userId}; mapping left as it is`);
         } else {
-          // Create new mapping
-          customerMap = new CustomerMap({
-            userId,
-            stripeCustomerId: customerId
-          });
-          await customerMap.save();
-          console.log(`Created new customer mapping for user: ${userId}`);
+          console.log(`Creating or updating customer mapping for userId: ${userId}, stripeCustomerId: ${customerId}`);
+          await CustomerMap.findOneAndUpdate(
+            { userId },
+            { $set: { userId, stripeCustomerId: customerId } },
+            { upsert: true }
+          );
         }
       }
     }
@@ -355,11 +348,10 @@ exports.processWebhookEvent = async (event) => {
 exports.syncStripeDataToDB = async (customerId) => {
   try {
     console.log(`Syncing data for Stripe customer: ${customerId}`);
-    
-    // Find the customer mapping first
-    const customerMap = await CustomerMap.findOne({ stripeCustomerId: customerId });
-    
-    if (!customerMap) {
+
+    // Confirm the mapping exists before calling Stripe; the write below is atomic and non-upserting
+    // so a concurrent Clerk account deletion cannot be resurrected by a stale document `.save()`.
+    if (!(await CustomerMap.exists({ stripeCustomerId: customerId }))) {
       console.error(`No customer mapping found for Stripe customer ID: ${customerId}`);
       return null;
     }
@@ -374,47 +366,33 @@ exports.syncStripeDataToDB = async (customerId) => {
       throw stripeError;
     }
 
-    if (!subscription) {
-      // No Premium subscription found
+    if (subscription) {
+      console.log(`Found subscription: ${subscription.id}, status: ${subscription.status}`);
+    } else {
       console.log(`No subscriptions found for customer: ${customerId}`);
-      customerMap.subscriptionStatus = "none";
-      customerMap.subscriptionId = null;
-      customerMap.currentPeriodEnd = null;
-      customerMap.plan = "free";
-      await customerMap.save();
-      return customerMap;
     }
 
-    console.log(`Found subscription: ${subscription.id}, status: ${subscription.status}`);
-    
-    // Update customer mapping with latest data - with safe property access
-    try {
-      customerMap.subscriptionId = subscription.id;
-      customerMap.subscriptionStatus = subscription.status;
-      
-      const end = periodEnd(subscription);
-      if (end) {
-        customerMap.currentPeriodEnd = new Date(end * 1000);
-        console.log(`Setting current period end: ${customerMap.currentPeriodEnd}`);
-      } else {
-        console.log('No valid current_period_end found in subscription data');
-        customerMap.currentPeriodEnd = null;
-      }
-      
-      // Track cancellation status
-      customerMap.cancelAtPeriodEnd = subscription.cancel_at_period_end || false;
-      
-      // Safely get plan name
-      const priceName = subscription.items?.data[0]?.price?.nickname;
-      customerMap.plan = priceName || 'standard';
-      
-      await customerMap.save();
-      console.log(`Successfully updated customer mapping for ${customerId}`);
-      return customerMap;
-    } catch (saveError) {
-      console.error('Error saving customer mapping:', saveError);
-      throw saveError;
+    const updated = await CustomerMap.findOneAndUpdate(
+      { stripeCustomerId: customerId },
+      {
+        $set: {
+          subscriptionStatus: subscription?.status ?? 'none',
+          subscriptionId: subscription?.id ?? null,
+          currentPeriodEnd: subscriptionPeriodEnd(subscription),
+          plan: subscription ? subscription.items?.data?.[0]?.price?.nickname || 'standard' : 'free',
+          cancelAtPeriodEnd: Boolean(subscription?.cancel_at_period_end)
+        }
+      },
+      { new: true }
+    ).lean();
+
+    if (!updated) {
+      console.log(`Customer mapping for ${customerId} was removed before sync completed`);
+      return null;
     }
+
+    console.log(`Successfully updated customer mapping for ${customerId}`);
+    return updated;
   } catch (error) {
     console.error('Error in syncStripeDataToDB:', error);
     throw error;
@@ -427,7 +405,7 @@ exports.handleSubscriptionSuccess = async (req, res) => {
     console.log(`Processing subscription success for user: ${userId}`);
     
     // Find customer mapping to get Stripe customer ID
-    const customerMap = await CustomerMap.findOne({ userId });
+    const customerMap = await CustomerMap.findOne({ userId }).lean();
     
     if (!customerMap || !customerMap.stripeCustomerId) {
       console.log(`No customer mapping found for user: ${userId}`);
@@ -488,7 +466,7 @@ exports.cancelSubscription = async (req, res) => {
     console.log(`Cancellation reason: ${reason}`);
     
     // Find customer mapping to get Stripe customer ID
-    const customerMap = await CustomerMap.findOne({ userId });
+    const customerMap = await CustomerMap.findOne({ userId }).lean();
     console.log(`Found customer mapping:`, customerMap ? 'yes' : 'no');
     
     if (!customerMap || !customerMap.stripeCustomerId) {
@@ -528,19 +506,8 @@ exports.cancelSubscription = async (req, res) => {
       
       // Return success response
       console.log(`Cancellation successful, returning response`);
-      let periodEndDate;
-      try {
-        // Safely convert the Unix timestamp to a JavaScript Date
-        const end = periodEnd(subscription);
-        if (end) {
-          periodEndDate = new Date(end * 1000).toISOString();
-        } else {
-          periodEndDate = null;
-        }
-      } catch (dateError) {
-        console.error('Error formatting date:', dateError);
-        periodEndDate = null;
-      }
+      const periodEnd = subscriptionPeriodEnd(updatedSubscription) || subscriptionPeriodEnd(subscription);
+      const periodEndDate = periodEnd ? periodEnd.toISOString() : null;
 
       return res.json({
         success: true,
@@ -578,7 +545,7 @@ exports.reactivateSubscription = async (req, res) => {
     }
     
     // Find customer mapping to get Stripe customer ID
-    const customerMap = await CustomerMap.findOne({ userId });
+    const customerMap = await CustomerMap.findOne({ userId }).lean();
     console.log(`Found customer mapping:`, customerMap ? 'yes' : 'no');
     
     if (!customerMap || !customerMap.stripeCustomerId) {
@@ -654,7 +621,7 @@ exports.createBillingPortalSession = async (req, res) => {
     
     /* Commented out until you configure your Stripe Customer Portal
     // Find customer mapping to get Stripe customer ID
-    const customerMap = await CustomerMap.findOne({ userId });
+    const customerMap = await CustomerMap.findOne({ userId }).lean();
     
     if (!customerMap || !customerMap.stripeCustomerId) {
       return res.status(404).json({ 
@@ -692,7 +659,7 @@ exports.createBillingPortalSession = async (req, res) => {
 exports.syncAllSubscriptions = async () => {
   try {
     console.log('Starting manual sync of all subscriptions');
-    const customerMaps = await CustomerMap.find({ stripeCustomerId: { $ne: null } });
+    const customerMaps = await CustomerMap.find({ stripeCustomerId: { $ne: null } }).select('stripeCustomerId').lean();
     
     console.log(`Found ${customerMaps.length} customers to sync`);
     

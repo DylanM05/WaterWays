@@ -27,9 +27,9 @@ exports.generateInviteLink = async (req, res) => {
 exports.listInviteLinks = async (req, res) => {
   try {
     const userId = req.userId;
-    
-    const inviteLinks = await InviteLink.find({ createdBy: userId });
-    
+
+    const inviteLinks = await InviteLink.find({ createdBy: userId }).lean();
+
     res.json({ success: true, inviteLinks });
   } catch (error) {
     console.error('Error listing invite links:', error);
@@ -41,7 +41,7 @@ exports.listInviteLinks = async (req, res) => {
 exports.redeemInviteLink = async (req, res) => {
   try {
     const userId = req.userId;
-    const { code } = req.body;
+    const { code } = req.body || {};
     if (!code || typeof code !== 'string') {
       return res.status(400).json({ error: 'Invalid invite code format' });
     }
@@ -49,18 +49,19 @@ exports.redeemInviteLink = async (req, res) => {
     if (!/^(?:[0-9a-f]{12}|[0-9a-f]{32})$/i.test(code)) {
       return res.status(400).json({ error: 'Invalid invite code format' });
     }
-    const existingLifetime = await LifetimePremium.findOne({ userId });
-    
+    const existingLifetime = await LifetimePremium.exists({ userId });
+
     if (existingLifetime) {
       return res.status(400).json({ error: 'You already have lifetime premium access' });
     }
 
-    // Claim the code in one step, so two redemptions of the same code can't both succeed.
+    const cutoff = new Date(Date.now() - InviteLink.INVITE_LIFETIME_SECONDS * 1000);
+    // Claim the code in one step, enforcing expiry at query time rather than relying solely on MongoDB's TTL monitor.
     const inviteLink = await InviteLink.findOneAndUpdate(
-      { code, isRedeemed: false },
+      { code, isRedeemed: false, createdAt: { $gt: cutoff } },
       { $set: { isRedeemed: true, redeemedBy: userId } },
       { new: true }
-    );
+    ).lean();
     if (!inviteLink) {
       return res.status(404).json({ error: 'Invalid or already used invite code' });
     }
@@ -72,14 +73,14 @@ exports.redeemInviteLink = async (req, res) => {
         inviteCode: code
       });
     } catch (error) {
-      // Release the code so it isn't used up by a failed grant.
-      await InviteLink.updateOne({ code }, { $set: { isRedeemed: false, redeemedBy: null } });
+      // Release the code only if still claimed by this user so a concurrent redemption can't be undone.
+      await InviteLink.updateOne({ code, redeemedBy: userId }, { $set: { isRedeemed: false, redeemedBy: null } });
       throw error;
     }
-    
-    res.json({ 
-      success: true, 
-      message: 'Congratulations! You now have lifetime premium access!' 
+
+    res.json({
+      success: true,
+      message: 'Congratulations! You now have lifetime premium access!'
     });
   } catch (error) {
     console.error('Error redeeming invite link:', error);

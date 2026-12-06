@@ -163,10 +163,29 @@ test('users without a Stripe customer are on the free plan', async () => {
   assert.deepEqual((await status('user_b')).body, { subscribed: false, plan: 'free', source: 'none' });
 });
 
-test('a customer with no subscriptions at all is set to free', async () => {
+test('a customer with no subscriptions at all is set to free and clears stale cancelAtPeriodEnd', async () => {
+  customers[0].cancelAtPeriodEnd = true;
   const updated = await controller.syncStripeDataToDB('cus_1');
   assert.equal(updated.subscriptionStatus, 'none');
   assert.equal(updated.plan, 'free');
+  assert.equal(updated.cancelAtPeriodEnd, false);
+  assert.equal(customers[0].cancelAtPeriodEnd, false);
+});
+
+test('syncStripeDataToDB does not resurrect a customer mapping deleted during the Stripe call', async () => {
+  const originalList = fakeStripe.subscriptions.list;
+  fakeStripe.subscriptions.list = async (params) => {
+    customers.length = 0;
+    return originalList(params);
+  };
+  try {
+    stripeSubscriptions = [subscription()];
+    const updated = await controller.syncStripeDataToDB('cus_1');
+    assert.equal(updated, null);
+    assert.equal(customers.length, 0);
+  } finally {
+    fakeStripe.subscriptions.list = originalList;
+  }
 });
 
 test('a subscription-deleted webhook updates the membership straight away', async () => {
@@ -305,11 +324,27 @@ test('if the Premium products can\'t be looked up, every subscription counts unt
   assert.equal((await status('user_a')).body.subscribed, false, 'asked again, and now the rule applies');
 });
 
-test('a webhook event without a customer is acknowledged, not retried', async () => {
+test('standalone customerless payment_intent events are acknowledged without calling Stripe', async () => {
+  stripeDown = true;
+  for (const type of ['payment_intent.succeeded', 'payment_intent.payment_failed', 'payment_intent.canceled']) {
+    assert.equal(await controller.processWebhookEvent({
+      id: 'evt_guest', type, data: { object: { id: 'pi_1', customer: null } }
+    }), true, type);
+    assert.equal(await controller.processWebhookEvent({
+      id: 'evt_guest_undef', type, data: { object: { id: 'pi_2' } }
+    }), true, `${type} without customer key`);
+  }
+});
+
+test('checkout.session.completed ignores a non-string user id instead of binding a mapping', async () => {
+  stripeSubscriptions = [subscription({ customer: 'cus_new', id: 'sub_new' })];
+  stripeCustomers.cus_new = { id: 'cus_new', metadata: { userId: 'user_new' } };
   const handled = await controller.processWebhookEvent({
-    id: 'evt_guest', type: 'payment_intent.succeeded', data: { object: { id: 'pi_1', customer: null } }
+    id: 'evt_bad_uid', type: 'checkout.session.completed',
+    data: { object: { id: 'cs_1', customer: 'cus_new', client_reference_id: { $ne: null } } }
   });
   assert.equal(handled, true);
+  assert.equal(customers.some(customer => customer.stripeCustomerId === 'cus_new'), false);
 });
 
 test('without the price settings, any active subscription still counts', async () => {
