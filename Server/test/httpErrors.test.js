@@ -1,6 +1,7 @@
 // CORS and error responses: other sites get no CORS headers, and errors never include a stack trace.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const zlib = require('zlib');
 const express = require('express');
 const { corsMiddleware } = require('../utilities/origins');
 const { errorHandler, notFound } = require('../middleware/errorHandler');
@@ -14,7 +15,7 @@ before(async () => {
   // The same order as server.js.
   const app = express();
   app.use(corsMiddleware);
-  app.use(express.json());
+  app.use(express.json({ limit: '100kb', inflate: false }));
   app.get('/ok', (req, res) => res.json({ ok: true }));
   app.post('/echo', (req, res) => res.json(req.body));
   app.get('/broken', () => { throw new Error('secret internals'); });
@@ -90,4 +91,24 @@ test('rate limits answer in JSON, and invites are counted apart from checkout', 
   assert.equal(last.status, 429);
   assert.match(last.body.error, /Too many requests/);
   assert.equal((await api.request('/invite')).status, 200, 'a separate count');
+});
+
+test('compressed JSON bodies are rejected with 415 when inflate is disabled', async () => {
+  const compressed = zlib.gzipSync(JSON.stringify({ ok: true }));
+  const response = await api.request('/echo', {
+    method: 'POST',
+    headers: { 'Content-Encoding': 'gzip', 'Content-Type': 'application/json' },
+    body: compressed
+  });
+  assert.equal(response.status, 415);
+  assert.deepEqual(response.body, { error: 'Unsupported Media Type' });
+});
+
+test('JSON bodies over 100 KB are rejected with 413', async () => {
+  const response = await api.request('/echo', {
+    method: 'POST',
+    body: { padding: 'x'.repeat(101 * 1024) }
+  });
+  assert.equal(response.status, 413);
+  assert.deepEqual(response.body, { error: 'Payload Too Large' });
 });

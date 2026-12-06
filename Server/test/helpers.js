@@ -162,7 +162,9 @@ async function serve(app) {
 
   // Uses http directly: fetch adds Cache-Control: no-cache to conditional requests, which hides 304s.
   const request = (path, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body));
+    const payload = body === undefined
+      ? undefined
+      : (typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
     const req = http.request(base + path, {
       method,
       headers: payload === undefined ? headers : { 'Content-Type': 'application/json', ...headers }

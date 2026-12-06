@@ -5,6 +5,7 @@ const { plausibleDischarge, plausibleLevel } = require('./waterQuality');
 const API_URL = 'https://api.weather.gc.ca/collections/hydrometric-realtime/items';
 const PAGE_SIZE = 1000;
 const NETWORK_PAGE_SIZE = 10000;
+const MAX_PAGES = 200;
 // Only the fields that are stored; without geometry and the rest, responses are about a third the size.
 const FIELDS = { properties: 'STATION_NUMBER,DATETIME,LEVEL,DISCHARGE', skipGeometry: true };
 
@@ -26,60 +27,55 @@ function normalizeRealtimeFeature(feature) {
     };
 }
 
-async function fetchRealtimeData(stationId, startDate, endDate) {
+async function fetchRealtimePages(startDate, endDate, limit, timeout, filters, signal) {
     const records = [];
-    let offset = 0;
+    const datetime = `${startDate.toISOString()}/${endDate.toISOString()}`;
 
-    while (true) {
-        const response = await axios.get(API_URL, {
+    for (let offset = 0, pages = 0; pages < MAX_PAGES; pages++) {
+        const config = {
             params: {
-                STATION_NUMBER: stationId,
-                datetime: `${startDate.toISOString()}/${endDate.toISOString()}`,
-                sortby: 'DATETIME',
-                limit: PAGE_SIZE,
+                ...filters,
+                datetime,
+                limit,
                 offset,
                 f: 'json',
                 ...FIELDS
             },
-            timeout: 30000
-        });
-        const features = response.data?.features || [];
-        records.push(...features.map(normalizeRealtimeFeature).filter(Boolean));
+            timeout
+        };
+        if (signal) config.signal = signal;
 
-        if (features.length < PAGE_SIZE) break;
+        const response = await axios.get(API_URL, config);
+        const features = response.data?.features || [];
+        for (const feature of features) {
+            const reading = normalizeRealtimeFeature(feature);
+            if (reading) records.push(reading);
+        }
+
+        if (features.length < limit) break;
         offset += features.length;
     }
 
     return records;
 }
 
+function fetchRealtimeData(stationId, startDate, endDate, signal) {
+    return fetchRealtimePages(
+        startDate,
+        endDate,
+        PAGE_SIZE,
+        30000,
+        { STATION_NUMBER: stationId, sortby: 'DATETIME' },
+        signal
+    );
+}
+
 /**
  * Every station's readings in the window, in a few large pages (about 13 for six hours) instead of one
  * request per station (about 2,200).
  */
-async function fetchRealtimeNetwork(startDate, endDate) {
-    const records = [];
-    let offset = 0;
-
-    while (true) {
-        const response = await axios.get(API_URL, {
-            params: {
-                datetime: `${startDate.toISOString()}/${endDate.toISOString()}`,
-                limit: NETWORK_PAGE_SIZE,
-                offset,
-                f: 'json',
-                ...FIELDS
-            },
-            timeout: 120000
-        });
-        const features = response.data?.features || [];
-        records.push(...features.map(normalizeRealtimeFeature).filter(Boolean));
-
-        if (features.length < NETWORK_PAGE_SIZE) break;
-        offset += features.length;
-    }
-
-    return records;
+function fetchRealtimeNetwork(startDate, endDate, signal) {
+    return fetchRealtimePages(startDate, endDate, NETWORK_PAGE_SIZE, 120000, undefined, signal);
 }
 
 async function upsertRealtimeData(records) {
@@ -149,6 +145,7 @@ async function fillRecentGaps(stationId, lookbackHours = 30 * 24, endDate = new 
 }
 
 module.exports = {
+    MAX_PAGES,
     fetchRealtimeData,
     fetchRealtimeNetwork,
     fillRecentGaps,

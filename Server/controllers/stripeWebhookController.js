@@ -2,8 +2,8 @@ const express = require('express');
 const { stripe } = require('../utilities/stripe');
 const subscriptionController = require('./subscriptionController');
 
-// Stripe signs the exact request body, so it is read raw (as a Buffer), capped at 1 MB; larger bodies get 413.
-exports.readBody = express.raw({ type: 'application/json', limit: '1mb' });
+// Stripe signs the exact request body, so it is read raw (as a Buffer), capped at 1 MB; larger bodies get 413 and compressed ones get 415.
+exports.readBody = express.raw({ type: 'application/json', limit: '1mb', inflate: false });
 
 exports.handleStripeWebhook = async (req, res) => {
   const signature = req.headers['stripe-signature'];

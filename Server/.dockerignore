@@ -5,8 +5,9 @@ npm-debug.log
 # Settings reach the container as environment variables (docker-compose env_file), never as a file in the image.
 .env
 .env.*
+**/.env*
 logs
-*-report.txt
+*.txt
 test
 *.md
 .DS_Store

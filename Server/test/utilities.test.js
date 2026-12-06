@@ -1,9 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const winston = require('winston');
 const { splitStationName } = require('../utilities/riverNames');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
 const { cleanReadings } = require('../utilities/waterQuality');
 const { boundedCache } = require('../utilities/boundedCache');
+const logger = require('../utilities/logger');
 
 test('splits station names into the waterbody and the station\'s place on it', () => {
   const cases = {
@@ -88,4 +90,16 @@ test('a bounded cache keeps its entries under maxKeys and its strings under maxB
   assert.equal(bySize.set('d', 'x'.repeat(10)), true, 'deleting gives the space back');
   bySize.close();
   byCount.close();
+});
+
+test('file log transports use bounded rotation so logs cannot fill the disk', () => {
+  const fileTransports = logger.transports.filter(transport => transport instanceof winston.transports.File);
+  assert.equal(fileTransports.length, 2);
+  const filenames = fileTransports.map(transport => transport.filename).sort();
+  assert.deepEqual(filenames, ['combined.log', 'error.log']);
+  for (const transport of fileTransports) {
+    assert.ok(transport.maxsize > 0 && transport.maxsize <= 10 * 1024 * 1024, `${transport.filename} maxsize bounded`);
+    assert.ok(transport.maxFiles > 0 && transport.maxFiles <= 5, `${transport.filename} maxFiles bounded`);
+    assert.equal(transport.tailable, true, `${transport.filename} keeps newest entries in active file`);
+  }
 });

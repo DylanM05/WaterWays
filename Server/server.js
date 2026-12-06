@@ -23,6 +23,7 @@ const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
 const app = express();
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 // The website reads this JSON API from another origin, so resources may be read cross-origin (CORS still decides who).
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(compression());
@@ -32,9 +33,7 @@ const stripeWebhook = require('./controllers/stripeWebhookController');
 app.post('/subscription/webhook', webhookLimiter, stripeWebhook.readBody, stripeWebhook.handleStripeWebhook);
 
 // Clerk (Svix) signs the exact request body, so this route must read it raw, before express.json().
-app.post('/clerk/webhook', webhookLimiter, express.raw({ type: 'application/json' }), require('./controllers/clerkWebhookController').handleClerkWebhook);
-
-app.set('trust proxy', 1);
+app.post('/clerk/webhook', webhookLimiter, express.raw({ type: 'application/json', limit: '100kb', inflate: false }), require('./controllers/clerkWebhookController').handleClerkWebhook);
 
 if (!mongoUri) {
   // Retrying can't help without an address, so say clearly what's missing.
@@ -57,7 +56,7 @@ if (!mongoUri) {
 app.use(corsMiddleware);
 // The one general limit for every route below; routes add stricter limiters where needed.
 app.use(lenientLimiter);
-app.use(express.json());
+app.use(express.json({ limit: '100kb', inflate: false }));
 app.use('/details', detailsRoute);
 app.use('/search', searchRoute);
 app.use('/s', settingsRoute);
@@ -84,6 +83,10 @@ const port = 42069;
 const server = app.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on http://0.0.0.0:${port}`);
 });
+// Guard against Slowloris and idle connection exhaustion; headersTimeout must exceed keepAliveTimeout.
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 30000;
 
 // docker stop sends SIGTERM: stop taking requests, let the ones in progress finish, close the database
 // connection, then exit. If that takes more than 10 seconds, exit anyway.

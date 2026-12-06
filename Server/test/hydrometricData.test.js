@@ -6,7 +6,9 @@ const StationData = require('../models/StationData');
 const StationArchive = require('../models/StationArchive');
 const StationCoordinates = require('../models/StationCoordinates');
 const {
+  MAX_PAGES,
   fetchRealtimeData,
+  fetchRealtimeNetwork,
   fillRecentGaps,
   normalizeRealtimeFeature,
   syncStationRealtime,
@@ -69,6 +71,51 @@ test('follows pages until the API returns a short one', async () => {
   assert.deepEqual(requests.map(params => params.offset), [0, 1000, 2000]);
   assert.equal(requests[0].datetime, '2026-10-01T00:00:00.000Z/2026-10-31T00:00:00.000Z');
   assert.equal(requests[0].STATION_NUMBER, '08MF005');
+});
+
+test('stops paging at MAX_PAGES even if the upstream API keeps returning full pages', async () => {
+  const start = new Date(Date.UTC(2026, 9, 1));
+  const end = new Date(Date.UTC(2026, 9, 31));
+  const fullStationPage = Array.from({ length: 1000 }, () => feature({ DATETIME: '2026-10-01T00:00:00Z' }));
+  let stationCalls = 0;
+  axios.get = async () => {
+    stationCalls++;
+    return { data: { features: fullStationPage } };
+  };
+  const stationRecords = await fetchRealtimeData('08MF005', start, end);
+  assert.equal(stationCalls, MAX_PAGES);
+  assert.equal(stationRecords.length, MAX_PAGES * 1000);
+
+  const fullNetworkPage = Array.from({ length: 10000 }, () => feature({ DATETIME: '2026-10-01T00:00:00Z' }));
+  let networkCalls = 0;
+  axios.get = async () => {
+    networkCalls++;
+    return { data: { features: fullNetworkPage } };
+  };
+  const networkRecords = await fetchRealtimeNetwork(start, end);
+  assert.equal(networkCalls, MAX_PAGES);
+  assert.equal(networkRecords.length, MAX_PAGES * 10000);
+});
+
+test('forwards AbortSignal to upstream realtime requests so callers can cancel slow fetches', async () => {
+  const controller = new AbortController();
+  let seenSignal;
+  axios.get = async (_url, config) => {
+    seenSignal = config.signal;
+    if (config.signal?.aborted) {
+      const err = new Error('canceled');
+      err.code = 'ERR_CANCELED';
+      throw err;
+    }
+    return { data: { features: [] } };
+  };
+
+  controller.abort();
+  await assert.rejects(
+    () => fetchRealtimeData('08MF005', new Date(Date.UTC(2026, 9, 1)), new Date(Date.UTC(2026, 9, 2)), controller.signal),
+    { code: 'ERR_CANCELED' }
+  );
+  assert.equal(seenSignal, controller.signal);
 });
 
 test('storing the same readings twice does not duplicate them', async () => {
