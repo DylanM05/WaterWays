@@ -1,7 +1,4 @@
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
-
-const mongoose = require('mongoose');
-const { logMongoTarget } = require('../utilities/mongoTarget');
+const { runScript } = require('../utilities/database');
 
 // Drops indexes and collections nothing uses any more, to give their space back:
 // - stationdatas `timestamp_ttl` expires a `timestamp` field no reading has (kept if any reading has one);
@@ -64,26 +61,9 @@ async function dropUnusedStorage(db, { apply = false } = {}) {
     return dropped;
 }
 
-async function main() {
-    const apply = process.argv.includes('--apply');
-    const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
-    if (!mongoUri) throw new Error('Set MONGO_URI or MONGODB_URI before running the cleanup.');
-
-    logMongoTarget(mongoUri, { apply });
-    await mongoose.connect(mongoUri);
-    try {
-        await dropUnusedStorage(mongoose.connection.db, { apply });
-    } finally {
-        await mongoose.disconnect();
-    }
-}
-
 if (require.main === module) {
-    main().catch(async error => {
-        console.error(error.message);
-        if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
-        process.exitCode = 1;
-    });
+    const apply = process.argv.includes('--apply');
+    runScript(db => dropUnusedStorage(db, { apply }), { logTarget: true, apply });
 }
 
 module.exports = { dropUnusedStorage, UNUSED_COLLECTIONS, UNUSED_INDEXES };

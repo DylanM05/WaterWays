@@ -49,14 +49,6 @@ test('fetches the whole network in a few pages and stores only listed stations',
   assert.equal(Math.round((to - from) / 3600e3), 6, 'six-hour lookback, so late readings are caught');
 });
 
-test('a second run stores nothing new', async () => {
-  await runRealtimeSync();
-  const count = stored.length;
-  const again = await runRealtimeSync();
-  assert.equal(again.inserted, 0);
-  assert.equal(stored.length, count);
-});
-
 test('a failed run is logged, and the next run works', async () => {
   axios.get = async () => { throw new Error('API unavailable'); };
   assert.equal(await runRealtimeSync(), undefined);

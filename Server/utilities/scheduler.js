@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const StationCoordinates = require('../models/StationCoordinates');
 const StationData = require('../models/StationData');
 const StationArchive = require('../models/StationArchive');
+const { allStationIds, runPool } = require('./database');
 const { fetchRealtimeNetwork, upsertRealtimeData } = require('./hydrometricData');
 const { dailyFromHourly, hourlyFromReadings } = require('./rollups');
 const { cleanReadings } = require('./waterQuality');
@@ -20,15 +21,16 @@ const BULK_SIZE = 1000;
 let realtimeRunActive = false;
 let archiveRunActive = false;
 
-function utcDayStart(date) {
-    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
+const utcDayStart = date => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 
-async function processInBatches(items, concurrency, task) {
-    const { default: pLimit } = await import('p-limit');
-    const limit = pLimit(concurrency);
-    await Promise.all(items.map(item => limit(() => task(item))));
-}
+// Never replaces an existing figure, so a rerun (or readings fetched again later) can't change it.
+const insertFigure = (station_id, period, source, figure) => ({
+    updateOne: {
+        filter: { station_id, period, date_time: figure.date_time },
+        update: { $setOnInsert: { station_id, period, source, ...figure } },
+        upsert: true
+    }
+});
 
 async function runRealtimeSync() {
     if (realtimeRunActive) {
@@ -40,10 +42,7 @@ async function runRealtimeSync() {
     const startedAt = Date.now();
 
     try {
-        const stations = await StationCoordinates.find({ station_id: { $exists: true, $ne: '' } })
-            .select('station_id')
-            .lean();
-        const listed = new Set(stations.map(station => station.station_id));
+        const listed = new Set(await allStationIds(StationCoordinates));
         const endDate = new Date();
         const startDate = new Date(endDate.getTime() - REALTIME_LOOKBACK_HOURS * 60 * 60 * 1000);
 
@@ -68,140 +67,88 @@ async function runRealtimeSync() {
     }
 }
 
-async function writeArchiveGroups(cursor, period, source) {
-    let operations = [];
-    let written = 0;
-
-    for await (const group of cursor) {
-        operations.push({
-            updateOne: {
-                filter: {
-                    station_id: group._id.station_id,
-                    period,
-                    date_time: group._id.date_time
-                },
-                update: {
-                    $setOnInsert: {
-                        station_id: group._id.station_id,
-                        period,
-                        date_time: group._id.date_time,
-                        water_level: group.water_level,
-                        water_level_min: group.water_level_min,
-                        water_level_max: group.water_level_max,
-                        discharge: group.discharge,
-                        discharge_min: group.discharge_min,
-                        discharge_max: group.discharge_max,
-                        sample_count: group.sample_count,
-                        source
-                    }
-                },
-                upsert: true
-            }
-        });
-
-        if (operations.length === BULK_SIZE) {
-            const result = await StationArchive.bulkWrite(operations, { ordered: false });
-            written += result.upsertedCount || 0;
-            operations = [];
-        }
-    }
-
-    if (operations.length) {
-        const result = await StationArchive.bulkWrite(operations, { ordered: false });
-        written += result.upsertedCount || 0;
-    }
-
-    return written;
-}
-
-// Never replaces an existing figure, so a rerun (or readings fetched again later) can't change it.
-function insertFigures(figures, stationId, period, source) {
-    if (!figures.length) return { upsertedCount: 0 };
-    return StationArchive.bulkWrite(figures.map(figure => ({
-        updateOne: {
-            filter: { station_id: stationId, period, date_time: figure.date_time },
-            update: { $setOnInsert: { station_id: stationId, period, source, ...figure } },
-            upsert: true
-        }
-    })), { ordered: false });
-}
-
 // Each roll-up goes station by station, from the station ids alone, so every query uses an index that
 // starts with the station; a network-wide date query would need a date index kept just for these jobs.
+async function rollupStations(Model, olderThanCutoff, period, source, transform, select) {
+    const stationIds = await Model.distinct('station_id');
+    let stations = 0;
+    let written = 0;
+    await runPool(stationIds, ROLLUP_CONCURRENCY, async stationId => {
+        let query = Model.find({ station_id: stationId, ...olderThanCutoff }).sort({ date_time: 1 });
+        if (select) query = query.select(select);
+        const rows = await query.lean();
+        if (!rows.length) return;
+        stations++;
+        const figures = transform(rows);
+        if (figures.length) {
+            const result = await StationArchive.bulkWrite(
+                figures.map(figure => insertFigure(stationId, period, source, figure)),
+                { ordered: false }
+            );
+            written += result.upsertedCount || 0;
+        }
+        // Only after this station's rolled-up figures are stored.
+        await Model.deleteMany({ station_id: stationId, ...olderThanCutoff });
+    });
+    return { stations, written };
+}
 
 /** Rolls each station's five-minute readings before the cutoff into hourly figures, then deletes them. */
-async function rollupRawToHourly(rawCutoff) {
-    const olderThanCutoff = { date_time: { $type: 'date', $lt: rawCutoff } };
-    const stationIds = await StationData.distinct('station_id');
-    let stations = 0;
-    let written = 0;
-    await processInBatches(stationIds, ROLLUP_CONCURRENCY, async stationId => {
-        const readings = await StationData.find({ station_id: stationId, ...olderThanCutoff })
-            .sort({ date_time: 1 })
-            .select('-_id date_time water_level discharge')
-            .lean();
-        if (!readings.length) return;
-        stations++;
-        // Spikes are dropped first, as they are when charts read raw readings, so they can't skew an hour's max.
-        const result = await insertFigures(hourlyFromReadings(cleanReadings(readings)), stationId, 'hourly', 'realtime-rollup');
-        written += result.upsertedCount || 0;
-        // Only after this station's hours are stored.
-        await StationData.deleteMany({ station_id: stationId, ...olderThanCutoff });
-    });
-    return { stations, written };
-}
+// Spikes are dropped first, as they are when charts read raw readings, so they can't skew an hour's max.
+const rollupRawToHourly = rawCutoff => rollupStations(
+    StationData,
+    { date_time: { $type: 'date', $lt: rawCutoff } },
+    'hourly',
+    'realtime-rollup',
+    readings => hourlyFromReadings(cleanReadings(readings)),
+    '-_id date_time water_level discharge'
+);
 
 /** Rolls each station's hourly figures before the cutoff into daily ones, then deletes them. */
-async function rollupHourlyToDaily(hourlyCutoff) {
-    const olderThanCutoff = { period: 'hourly', date_time: { $lt: hourlyCutoff } };
-    const stationIds = await StationArchive.distinct('station_id');
-    let stations = 0;
-    let written = 0;
-    await processInBatches(stationIds, ROLLUP_CONCURRENCY, async stationId => {
-        const hours = await StationArchive.find({ station_id: stationId, ...olderThanCutoff })
-            .sort({ date_time: 1 })
-            .lean();
-        if (!hours.length) return;
-        stations++;
-        const result = await insertFigures(dailyFromHourly(hours), stationId, 'daily', 'hourly-rollup');
-        written += result.upsertedCount || 0;
-        await StationArchive.deleteMany({ station_id: stationId, ...olderThanCutoff });
-    });
-    return { stations, written };
-}
+const rollupHourlyToDaily = hourlyCutoff => rollupStations(
+    StationArchive,
+    { period: 'hourly', date_time: { $lt: hourlyCutoff } },
+    'daily',
+    'hourly-rollup',
+    dailyFromHourly
+);
 
 /** Rolls each station's daily figures before the cutoff into monthly ones, then deletes them. */
 async function rollupDailyToMonthly(monthCutoff) {
     const olderThanCutoff = { period: 'daily', date_time: { $lt: monthCutoff } };
     const stationIds = await StationArchive.distinct('station_id');
-    await processInBatches(stationIds, ROLLUP_CONCURRENCY, async stationId => {
-        await rollupStationDailyToMonthly(stationId, olderThanCutoff);
-    });
-}
+    await runPool(stationIds, ROLLUP_CONCURRENCY, async stationId => {
+        const cursor = StationArchive.aggregate([
+            { $match: { station_id: stationId, ...olderThanCutoff } },
+            {
+                $group: {
+                    _id: {
+                        station_id: '$station_id',
+                        date_time: { $dateTrunc: { date: '$date_time', unit: 'month', timezone: 'UTC' } }
+                    },
+                    water_level: { $avg: '$water_level' },
+                    water_level_min: { $min: '$water_level_min' },
+                    water_level_max: { $max: '$water_level_max' },
+                    discharge: { $avg: '$discharge' },
+                    discharge_min: { $min: '$discharge_min' },
+                    discharge_max: { $max: '$discharge_max' },
+                    sample_count: { $sum: '$sample_count' }
+                }
+            }
+        ]).cursor({ batchSize: BULK_SIZE });
 
-async function rollupStationDailyToMonthly(stationId, olderThanCutoff) {
-    const cursor = StationArchive.aggregate([
-        { $match: { station_id: stationId, ...olderThanCutoff } },
-        {
-            $group: {
-                _id: {
-                    station_id: '$station_id',
-                    date_time: { $dateTrunc: { date: '$date_time', unit: 'month', timezone: 'UTC' } }
-                },
-                water_level: { $avg: '$water_level' },
-                water_level_min: { $min: '$water_level_min' },
-                water_level_max: { $max: '$water_level_max' },
-                discharge: { $avg: '$discharge' },
-                discharge_min: { $min: '$discharge_min' },
-                discharge_max: { $max: '$discharge_max' },
-                sample_count: { $sum: '$sample_count' }
+        let operations = [];
+        for await (const { _id: { station_id, date_time }, ...figure } of cursor) {
+            operations.push(insertFigure(station_id, 'monthly', 'daily-rollup', { date_time, ...figure }));
+            if (operations.length === BULK_SIZE) {
+                await StationArchive.bulkWrite(operations, { ordered: false });
+                operations = [];
             }
         }
-    ]).cursor({ batchSize: BULK_SIZE });
-
-    await writeArchiveGroups(cursor, 'monthly', 'daily-rollup');
-    // Only after this station's months are stored.
-    await StationArchive.deleteMany({ station_id: stationId, ...olderThanCutoff });
+        if (operations.length) await StationArchive.bulkWrite(operations, { ordered: false });
+        // Only after this station's months are stored.
+        await StationArchive.deleteMany({ station_id: stationId, ...olderThanCutoff });
+    });
 }
 
 async function runArchiveMaintenance() {
@@ -213,19 +160,12 @@ async function runArchiveMaintenance() {
     archiveRunActive = true;
     try {
         const today = utcDayStart(new Date());
-        const rawCutoff = new Date(today);
-        rawCutoff.setUTCDate(rawCutoff.getUTCDate() - RAW_RETENTION_DAYS);
-        const hourlyCutoff = new Date(today);
-        hourlyCutoff.setUTCDate(hourlyCutoff.getUTCDate() - HOURLY_RETENTION_DAYS);
+        const rawCutoff = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - RAW_RETENTION_DAYS));
+        const hourlyCutoff = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - HOURLY_RETENTION_DAYS));
+        const monthlyCutoff = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - DAILY_RETENTION_MONTHS, 1));
 
         const hourly = await rollupRawToHourly(rawCutoff);
         const daily = await rollupHourlyToDaily(hourlyCutoff);
-
-        const monthlyCutoff = new Date(Date.UTC(
-            today.getUTCFullYear(),
-            today.getUTCMonth() - DAILY_RETENTION_MONTHS,
-            1
-        ));
         await rollupDailyToMonthly(monthlyCutoff);
 
         logger.info(`Archive maintenance completed: ${hourly.written} hourly figures from ${hourly.stations} stations (readings before ${rawCutoff.toISOString()}), `

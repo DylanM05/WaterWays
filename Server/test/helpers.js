@@ -128,15 +128,33 @@ function fakeModel(Model, documents = []) {
     bulkWrite: async (operations) => {
       let upsertedCount = 0;
       let modifiedCount = 0;
+      const keyOf = (obj, keys) => keys.map(k => (obj[k] instanceof Date ? `D:${obj[k].getTime()}` : obj[k] == null ? 'N:' : `${typeof obj[k]}:${obj[k]}`)).join('\0');
+      const isFlatEquality = filter => filter && Object.values(filter).every(v => v == null || typeof v !== 'object' || v instanceof Date);
+      const firstFilter = operations[0]?.updateOne?.filter;
+      const flatKeys = isFlatEquality(firstFilter) ? Object.keys(firstFilter) : null;
+      let index = null;
+      if (flatKeys && operations.length > 50 && operations.every(({ updateOne }) => {
+        const f = updateOne?.filter;
+        return isFlatEquality(f) && Object.keys(f).length === flatKeys.length && flatKeys.every(k => Object.prototype.hasOwnProperty.call(f, k));
+      })) {
+        index = new Map();
+        for (const doc of docs) {
+          const k = keyOf(doc, flatKeys);
+          if (!index.has(k)) index.set(k, doc);
+        }
+      }
       for (const { updateOne } of operations) {
-        const doc = docs.find(candidate => matches(candidate, updateOne.filter));
+        const key = index ? keyOf(updateOne.filter, flatKeys) : null;
+        const doc = index ? index.get(key) : docs.find(candidate => matches(candidate, updateOne.filter));
         if (doc) {
           if (updateOne.update.$set) {
             apply(doc, updateOne.update);
             modifiedCount++;
           }
         } else if (updateOne.upsert) {
-          docs.push({ ...updateOne.filter, ...(updateOne.update.$setOnInsert || {}), ...(updateOne.update.$set || {}) });
+          const created = { ...updateOne.filter, ...(updateOne.update.$setOnInsert || {}), ...(updateOne.update.$set || {}) };
+          docs.push(created);
+          if (index) index.set(key, created);
           upsertedCount++;
         }
       }

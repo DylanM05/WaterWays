@@ -1,12 +1,9 @@
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
-
 const axios = require('axios');
-const mongoose = require('mongoose');
 const Favorite = require('../models/Favorite');
 const StationArchive = require('../models/StationArchive');
 const StationCoordinates = require('../models/StationCoordinates');
 const StationData = require('../models/StationData');
-const { logMongoTarget } = require('../utilities/mongoTarget');
+const { runScript } = require('../utilities/database');
 // The catalogue also has stations located in US states; the apps list Canadian provinces and territories.
 const { PROVINCES } = require('../utilities/stationIds');
 
@@ -22,6 +19,7 @@ const CATALOGUE_URL = 'https://api.weather.gc.ca/collections/hydrometric-station
 const REALTIME_URL = 'https://api.weather.gc.ca/collections/hydrometric-realtime/items';
 const COORDINATE_TOLERANCE_KM = 1;
 const REPORTING_WINDOW_HOURS = 3;
+const MAX_PAGES = 200;
 const OPTIONS = ['--apply', '--remove-discontinued', '--add-reporting', '--remove-dead'];
 const USAGE = `Usage: node scripts/syncStationCatalogue.js [${OPTIONS.join('] [')}]`;
 
@@ -84,17 +82,15 @@ function compareWithCatalogue(stations, features) {
 /** Writes the catalogue's names and coordinates to the stations that differ. */
 async function applyCorrections(findings) {
     const updates = new Map();
-    for (const { station, name } of findings.renamed) {
-        updates.set(station._id, { ...updates.get(station._id), stationName: name });
-    }
-    for (const { station, latitude, longitude } of findings.moved) {
-        updates.set(station._id, { ...updates.get(station._id), latitude: String(latitude), longitude: String(longitude) });
-    }
-    for (const { station, realtime, catalogueStatus } of findings.flags) {
-        updates.set(station._id, { ...updates.get(station._id), realtime, catalogueStatus });
-    }
-    for (const [_id, update] of updates) {
-        await StationCoordinates.updateOne({ _id }, { $set: update });
+    const merge = (id, patch) => updates.set(id, { ...updates.get(id), ...patch });
+    for (const { station, name } of findings.renamed) merge(station._id, { stationName: name });
+    for (const { station, latitude, longitude } of findings.moved) merge(station._id, { latitude: String(latitude), longitude: String(longitude) });
+    for (const { station, realtime, catalogueStatus } of findings.flags) merge(station._id, { realtime, catalogueStatus });
+    if (updates.size) {
+        await StationCoordinates.bulkWrite(
+            [...updates.entries()].map(([_id, $set]) => ({ updateOne: { filter: { _id }, update: { $set } } })),
+            { ordered: false }
+        );
     }
     return updates.size;
 }
@@ -103,7 +99,7 @@ async function applyCorrections(findings) {
 async function fetchReportingStations(hours = REPORTING_WINDOW_HOURS, now = new Date()) {
     const start = new Date(now.getTime() - hours * 60 * 60 * 1000);
     const reporting = new Set();
-    for (let offset = 0; ;) {
+    for (let offset = 0, pages = 0; pages < MAX_PAGES; pages++) {
         const response = await axios.get(REALTIME_URL, {
             params: {
                 f: 'json', skipGeometry: true, properties: 'STATION_NUMBER', limit: 10000, offset,
@@ -116,6 +112,7 @@ async function fetchReportingStations(hours = REPORTING_WINDOW_HOURS, now = new 
         if (features.length < 10000) return reporting;
         offset += features.length;
     }
+    return reporting;
 }
 
 /** Station records for unlisted active real-time stations that are reporting now. */
@@ -159,13 +156,7 @@ async function removeStations(stations) {
     return result.deletedCount || 0;
 }
 
-async function removeDiscontinued(findings) {
-    const ids = findings.discontinued.map(({ station }) => station._id);
-    if (!ids.length) return 0;
-    const result = await StationCoordinates.deleteMany({ _id: { $in: ids } });
-    return result.deletedCount || 0;
-}
-
+const removeDiscontinued = findings => removeStations(findings.discontinued.map(({ station }) => station));
 const describe = station => `${station.station_id} ${station.stationName} (${station.province})`;
 
 /** The command-line options. Nothing is written without --apply; the other options only choose what is. */
@@ -185,71 +176,61 @@ function parseOptions(args) {
     };
 }
 
-async function main() {
-    const options = parseOptions(process.argv.slice(2));
-    const { apply, requested } = options;
-
-    const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
-    if (!mongoUri) throw new Error('Set MONGO_URI or MONGODB_URI before running the catalogue sync.');
-    logMongoTarget(mongoUri, { apply });
-    await mongoose.connect(mongoUri);
-
-    const [stations, features, reporting] = await Promise.all([StationCoordinates.find().lean(), fetchCatalogue(), fetchReportingStations()]);
-    const findings = compareWithCatalogue(stations, features);
-    console.log(`${stations.length} stations listed; ${features.length} in the catalogue.\n`);
-
-    console.log(`Coordinates more than ${COORDINATE_TOLERANCE_KM} km from the catalogue: ${findings.moved.length}`);
-    findings.moved.sort((a, b) => b.distance - a.distance).forEach(({ station, latitude, longitude, distance }) =>
-        console.log(`  ${describe(station)}: ${station.latitude}, ${station.longitude} -> ${latitude}, ${longitude} (${Math.round(distance)} km)`));
-    console.log(`\nRenamed in the catalogue: ${findings.renamed.length}`);
-    findings.renamed.forEach(({ station, name }) => console.log(`  ${describe(station)} -> ${name}`));
-    const dead = await findDeadStations(findings, reporting);
-    const deadIds = new Set(dead.map(station => station.station_id));
-    console.log(`\nNot in the catalogue: ${findings.notInCatalogue.length}; ${dead.length} of them aren't reporting and have never had data (removed by --remove-dead):`);
-    findings.notInCatalogue.forEach(station => console.log(`  ${describe(station)}${deadIds.has(station.station_id) ? ' (no data ever)' : ''}`));
-    console.log(`\nDiscontinued (candidates to remove): ${findings.discontinued.length}`);
-    findings.discontinued.forEach(({ station, status }) => console.log(`  ${describe(station)}: ${status}`));
-    console.log(`\nActive but without a real-time feed, so they never show readings: ${findings.noRealtimeFeed.length}`);
-    findings.noRealtimeFeed.forEach(({ station }) => console.log(`  ${describe(station)}`));
-    const additions = stationsToAdd(findings, reporting);
-    console.log(`\nActive real-time stations not listed: ${findings.notListed.length}; ${additions.length} sent readings in the last ${REPORTING_WINDOW_HOURS} hours (added by --add-reporting):`);
-    additions.forEach(station => console.log(`  ${describe(station)}`));
-    console.log(`\nReal-time flags and statuses to record: ${findings.flags.length}`);
-
-    if (requested.removeDiscontinued && findings.discontinued.length) {
-        const ids = findings.discontinued.map(({ station }) => station.station_id);
-        const saved = await Favorite.countDocuments({ $or: [{ stationId: { $in: ids } }, { 'stations.stationId': { $in: ids } }] });
-        if (saved) console.log(`\nNote: ${saved} saved favourite(s) include a discontinued station; they keep their snapshot.`);
-        console.log(options.removeDiscontinued
-            ? `Removed ${await removeDiscontinued(findings)} discontinued station(s).`
-            : `\nWould remove ${findings.discontinued.length} discontinued station(s).`);
-    }
-    if (requested.removeDead) {
-        console.log(options.removeDead
-            ? `\nRemoved ${await removeStations(dead)} station(s) that never had data.`
-            : `\nWould remove ${dead.length} station(s) that never had data.`);
-    }
-    if (requested.addReporting) {
-        console.log(options.addReporting
-            ? `\nAdded ${await addStations(additions)} station(s); the next sync starts collecting their readings.`
-            : `\nWould add ${additions.length} station(s).`);
-    }
-    if (apply) {
-        const updated = await applyCorrections(findings);
-        console.log(`\nUpdated ${updated} station(s).`);
-        console.log('\nRestart the server (or deploy) to refresh cached river lists.');
-    } else {
-        console.log('\nDry run; nothing was written. --apply corrects names and coordinates and records the real-time flags; add --remove-discontinued, --add-reporting or --remove-dead to --apply to act on the lists above.');
-    }
-}
-
 if (require.main === module) {
-    main()
-        .catch(error => {
-            console.error(error.message);
-            process.exitCode = 1;
-        })
-        .finally(() => mongoose.disconnect());
+    runScript(async (_db, options) => {
+        const { apply, requested } = options;
+        const [stations, features, reporting] = await Promise.all([StationCoordinates.find().lean(), fetchCatalogue(), fetchReportingStations()]);
+        const findings = compareWithCatalogue(stations, features);
+        console.log(`${stations.length} stations listed; ${features.length} in the catalogue.\n`);
+
+        console.log(`Coordinates more than ${COORDINATE_TOLERANCE_KM} km from the catalogue: ${findings.moved.length}`);
+        findings.moved.sort((a, b) => b.distance - a.distance).forEach(({ station, latitude, longitude, distance }) =>
+            console.log(`  ${describe(station)}: ${station.latitude}, ${station.longitude} -> ${latitude}, ${longitude} (${Math.round(distance)} km)`));
+        console.log(`\nRenamed in the catalogue: ${findings.renamed.length}`);
+        findings.renamed.forEach(({ station, name }) => console.log(`  ${describe(station)} -> ${name}`));
+        const dead = await findDeadStations(findings, reporting);
+        const deadIds = new Set(dead.map(station => station.station_id));
+        console.log(`\nNot in the catalogue: ${findings.notInCatalogue.length}; ${dead.length} of them aren't reporting and have never had data (removed by --remove-dead):`);
+        findings.notInCatalogue.forEach(station => console.log(`  ${describe(station)}${deadIds.has(station.station_id) ? ' (no data ever)' : ''}`));
+        console.log(`\nDiscontinued (candidates to remove): ${findings.discontinued.length}`);
+        findings.discontinued.forEach(({ station, status }) => console.log(`  ${describe(station)}: ${status}`));
+        console.log(`\nActive but without a real-time feed, so they never show readings: ${findings.noRealtimeFeed.length}`);
+        findings.noRealtimeFeed.forEach(({ station }) => console.log(`  ${describe(station)}`));
+        const additions = stationsToAdd(findings, reporting);
+        console.log(`\nActive real-time stations not listed: ${findings.notListed.length}; ${additions.length} sent readings in the last ${REPORTING_WINDOW_HOURS} hours (added by --add-reporting):`);
+        additions.forEach(station => console.log(`  ${describe(station)}`));
+        console.log(`\nReal-time flags and statuses to record: ${findings.flags.length}`);
+
+        if (requested.removeDiscontinued && findings.discontinued.length) {
+            const ids = findings.discontinued.map(({ station }) => station.station_id);
+            const saved = await Favorite.countDocuments({ $or: [{ stationId: { $in: ids } }, { 'stations.stationId': { $in: ids } }] });
+            if (saved) console.log(`\nNote: ${saved} saved favourite(s) include a discontinued station; they keep their snapshot.`);
+            console.log(options.removeDiscontinued
+                ? `Removed ${await removeDiscontinued(findings)} discontinued station(s).`
+                : `\nWould remove ${findings.discontinued.length} discontinued station(s).`);
+        }
+        if (requested.removeDead) {
+            console.log(options.removeDead
+                ? `\nRemoved ${await removeStations(dead)} station(s) that never had data.`
+                : `\nWould remove ${dead.length} station(s) that never had data.`);
+        }
+        if (requested.addReporting) {
+            console.log(options.addReporting
+                ? `\nAdded ${await addStations(additions)} station(s); the next sync starts collecting their readings.`
+                : `\nWould add ${additions.length} station(s).`);
+        }
+        if (apply) {
+            const updated = await applyCorrections(findings);
+            console.log(`\nUpdated ${updated} station(s).`);
+            console.log('\nRestart the server (or deploy) to refresh cached river lists.');
+        } else {
+            console.log('\nDry run; nothing was written. --apply corrects names and coordinates and records the real-time flags; add --remove-discontinued, --add-reporting or --remove-dead to --apply to act on the lists above.');
+        }
+    }, {
+        logTarget: true,
+        prepare: () => parseOptions(process.argv.slice(2)),
+        apply: options => options.apply
+    });
 }
 
-module.exports = { addStations, applyCorrections, compareWithCatalogue, distanceKm, fetchReportingStations, findDeadStations, parseOptions, removeDiscontinued, removeStations, stationsToAdd };
+module.exports = { addStations, applyCorrections, compareWithCatalogue, distanceKm, fetchReportingStations, findDeadStations, MAX_PAGES, parseOptions, removeDiscontinued, removeStations, stationsToAdd };

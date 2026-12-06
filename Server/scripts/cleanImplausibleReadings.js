@@ -1,9 +1,6 @@
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
-
-const mongoose = require('mongoose');
 const StationData = require('../models/StationData');
+const { runScript } = require('../utilities/database');
 const { DISCHARGE_LIMIT, LEVEL_MAX, LEVEL_MIN } = require('../utilities/waterQuality');
-const { logMongoTarget } = require('../utilities/mongoTarget');
 
 // Nulls stored sentinel values (e.g. -99999) so charts, averages and archives ignore them.
 // Prints the counts by default; pass --apply to clear them.
@@ -26,32 +23,17 @@ async function cleanImplausibleReadings({ apply = false } = {}) {
         return { levelCount, dischargeCount, levelsCleared: 0, dischargesCleared: 0 };
     }
 
-    const levels = await StationData.updateMany(implausibleLevel, { $set: { water_level: null } });
-    const discharges = await StationData.updateMany(implausibleDischarge, { $set: { discharge: null } });
+    const [levels, discharges] = await Promise.all([
+        StationData.updateMany(implausibleLevel, { $set: { water_level: null } }),
+        StationData.updateMany(implausibleDischarge, { $set: { discharge: null } })
+    ]);
     console.log(`Cleared ${levels.modifiedCount} water level(s) and ${discharges.modifiedCount} discharge(s).`);
     return { levelCount, dischargeCount, levelsCleared: levels.modifiedCount, dischargesCleared: discharges.modifiedCount };
 }
 
-async function main() {
-    const apply = process.argv.includes('--apply');
-    const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
-    if (!mongoUri) throw new Error('Set MONGO_URI or MONGODB_URI before running the cleanup.');
-
-    logMongoTarget(mongoUri, { apply });
-    await mongoose.connect(mongoUri);
-    try {
-        await cleanImplausibleReadings({ apply });
-    } finally {
-        await mongoose.disconnect();
-    }
-}
-
 if (require.main === module) {
-    main().catch(async error => {
-        console.error(error.message);
-        if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
-        process.exitCode = 1;
-    });
+    const apply = process.argv.includes('--apply');
+    runScript(() => cleanImplausibleReadings({ apply }), { logTarget: true, apply });
 }
 
 module.exports = { cleanImplausibleReadings, implausibleDischarge, implausibleLevel };
