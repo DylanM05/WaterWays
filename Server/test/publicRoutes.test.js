@@ -8,6 +8,7 @@ const { cacheFor } = require('../middleware/cacheControl');
 const { fakeModel, serve } = require('./helpers');
 
 let api;
+let storedReadings;
 
 before(async () => {
   console.error = () => {};
@@ -28,7 +29,7 @@ before(async () => {
     water_level: Math.round((2 + index * 0.005) * 1000) / 1000,
     discharge: 100 + index / 2
   }));
-  fakeModel(StationData, [...Array.from({ length: 12 }, (_, index) => ({
+  storedReadings = fakeModel(StationData, [...Array.from({ length: 12 }, (_, index) => ({
     station_id: '08MF005',
     date_time: new Date(now - (11 - index) * 5 * 60 * 1000),
     water_level: Math.round((3.5 + index * 0.01) * 100) / 100,
@@ -36,6 +37,7 @@ before(async () => {
   })).reverse(), ...trendReadings]);
 
   const app = express();
+  app.use(require('compression')());
   app.get('/ok', cacheFor(60), (req, res) => res.json({ ok: true }));
   app.get('/missing', cacheFor(60), (req, res) => res.status(404).json({ error: 'not found' }));
   app.get('/broken', cacheFor(60), (req, res) => res.status(500).json({ error: 'failed' }));
@@ -46,23 +48,22 @@ before(async () => {
 
 after(() => api.close());
 
-test('successful public responses are cacheable; errors are not', async () => {
-  assert.equal((await api.request('/ok')).headers['cache-control'], 'public, max-age=60');
+test('successful and revalidated public responses are cacheable; errors are not', async () => {
+  const first = await api.request('/ok');
+  assert.equal(first.headers['cache-control'], 'public, max-age=60');
   assert.equal((await api.request('/missing')).headers['cache-control'], undefined);
   assert.equal((await api.request('/broken')).headers['cache-control'], undefined);
+  const revalidated = await api.request('/ok', { headers: { 'If-None-Match': first.headers.etag } });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers['cache-control'], 'public, max-age=60');
 });
 
-test('a revalidated response keeps its cache header', async () => {
-  const first = await api.request('/ok');
-  const second = await api.request('/ok', { headers: { 'If-None-Match': first.headers.etag } });
-  assert.equal(second.status, 304);
-  assert.equal(second.headers['cache-control'], 'public, max-age=60');
-});
-
-test('premium history is never publicly cacheable', async () => {
-  const response = await api.request('/details/water-history/08MF005');
-  assert.equal(response.status, 401);
-  assert.equal(response.headers['cache-control'], undefined);
+test('premium routes require sign-in and are never publicly cacheable', async () => {
+  for (const path of ['/details/water-archive/08MF005/daily', '/details/water-history/08MF005', '/details/water-records/08MF005']) {
+    const response = await api.request(path);
+    assert.equal(response.status, 401, path);
+    assert.equal(response.headers['cache-control'], undefined, path);
+  }
 });
 
 test('search groups stations by river, keeping same-named rivers in different provinces apart', async () => {
@@ -72,13 +73,10 @@ test('search groups stations by river, keeping same-named rivers in different pr
   assert.deepEqual(red.body.map(result => result.province).sort(), ['MB', 'ON']);
 });
 
-test('search treats regular-expression characters as plain text', async () => {
-  const response = await api.request(`/search/search-all-rivers?query=${encodeURIComponent('(a+)+$')}`);
-  assert.equal(response.status, 200);
-  assert.deepEqual(response.body, []);
-});
-
-test('search answers 400 without a query and an empty list for a blank one', async () => {
+test('search handles regex characters safely, requires a query, and answers empty for blank ones', async () => {
+  const regex = await api.request(`/search/search-all-rivers?query=${encodeURIComponent('(a+)+$')}`);
+  assert.equal(regex.status, 200);
+  assert.deepEqual(regex.body, []);
   assert.equal((await api.request('/search/search-all-rivers')).status, 400);
   assert.deepEqual((await api.request('/search/search-all-rivers?query=%20%20')).body, []);
 });
@@ -110,8 +108,136 @@ test('batch readings return one entry per station that has data', async () => {
 
 test('batch readings reject empty and oversized requests', async () => {
   assert.equal((await api.request('/details/latest-water-data')).status, 400);
+  assert.equal((await api.request('/details/latest-water-data?ids=a&ids=b')).status, 400);
   const ids = Array.from({ length: 101 }, (_, index) => `S${index}`).join(',');
   assert.equal((await api.request(`/details/latest-water-data?ids=${ids}`)).status, 400);
+});
+
+function loadChart(id) {
+  const { getWaterData } = require('../controllers/detailsController');
+  const res = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    type() { return this; },
+    json(body) { this.body = body; },
+    send(body) { this.body = JSON.parse(body); }
+  };
+  return getWaterData({ params: { id, days: '1' } }, res).then(() => [res.statusCode, res.body]);
+}
+
+test('cached compressed charts preserve decoded data, negotiation and revalidation', async () => {
+  const StationArchive = require('../models/StationArchive');
+  fakeModel(StationArchive);
+  const path = '/details/water-data/08TREND/1';
+  const gzipped = await api.request(path, { headers: { 'Accept-Encoding': 'gzip' } });
+  const brotli = await api.request(path, { headers: { 'Accept-Encoding': 'br, gzip' } });
+  const plain = await api.request(path);
+  assert.equal(gzipped.headers['content-encoding'], 'gzip');
+  assert.equal(brotli.headers['content-encoding'], 'br');
+  assert.equal(plain.headers['content-encoding'], undefined);
+  assert.equal(gzipped.headers.vary, 'Accept-Encoding');
+  assert.equal(gzipped.headers.etag, plain.headers.etag);
+  assert.equal(brotli.headers.etag, plain.headers.etag);
+  assert.deepEqual(gzipped.body, plain.body);
+  assert.deepEqual(brotli.body, plain.body);
+  const revalidated = await api.request(path, { headers: { 'Accept-Encoding': 'br, gzip', 'If-None-Match': gzipped.headers.etag } });
+  assert.equal(revalidated.status, 304);
+});
+
+test('overlapping chart loads share database reads and retry after a failed load', async () => {
+  const StationArchive = require('../models/StationArchive');
+  const load = () => loadChart('08CHART');
+  const originalRaw = StationData.find;
+  const originalArchive = StationArchive.find;
+  let reads = 0;
+  let archiveReads = 0;
+  let fail = true;
+  const point = { date_time: new Date(Date.now() - 23 * 3600e3), water_level: 1.5, discharge: 40 };
+  StationData.find = () => ({
+    select() { return this; },
+    sort() { return this; },
+    async lean() {
+      reads++;
+      if (fail) throw new Error('database unavailable');
+      return [point];
+    }
+  });
+  StationArchive.find = () => ({
+    select() { return this; },
+    sort() { return this; },
+    async lean() { archiveReads++; return []; }
+  });
+  try {
+    const failed = await Promise.all([load(), load()]);
+    assert.deepEqual(failed, Array(2).fill([500, { error: 'Failed to fetch water data' }]));
+    assert.equal(reads, 1);
+    assert.equal(archiveReads, 1);
+
+    fail = false;
+    const recovered = await Promise.all([load(), load()]);
+    const expected = [200, [{
+      ...point,
+      date_time: point.date_time.toISOString().slice(0, 19).replace('T', ' '),
+      station_id: '08CHART'
+    }]];
+    assert.deepEqual(recovered, [expected, expected]);
+    assert.deepEqual(await load(), expected);
+    assert.equal(reads, 2);
+    assert.equal(archiveReads, 2);
+  } finally {
+    StationData.find = originalRaw;
+    StationArchive.find = originalArchive;
+  }
+});
+
+test('overlapping requests get the stored chart while the first request backfills it', async () => {
+  const axios = require('axios');
+  const StationArchive = require('../models/StationArchive');
+  const originalGet = axios.get;
+  const originalArchive = StationArchive.find;
+  const originalExists = StationCoordinates.exists;
+  StationCoordinates.exists = async () => true;
+  const station_id = '08GAP';
+  const date_time = new Date(Date.now() - 5 * 3600e3);
+  const earlier = new Date(date_time.getTime() - 3600e3);
+  storedReadings.push({ station_id, date_time, water_level: 1.5, discharge: 40 });
+  StationArchive.find = () => ({
+    select() { return this; },
+    sort() { return this; },
+    async lean() { return []; }
+  });
+
+  let release;
+  let calls = 0;
+  const upstream = new Promise(resolve => { release = resolve; });
+  axios.get = async () => {
+    calls++;
+    await upstream;
+    return { data: { features: [{ properties: { STATION_NUMBER: station_id, DATETIME: earlier.toISOString(), LEVEL: 1.4, DISCHARGE: 39 } }] } };
+  };
+
+  const first = loadChart(station_id);
+  try {
+    let overlapping;
+    const second = loadChart(station_id).then(result => { overlapping = result; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 1);
+    assert.equal(overlapping?.[0], 200, 'the second request finished before the upstream reply');
+    assert.deepEqual(overlapping[1].map(point => point.water_level), [1.5]);
+
+    release();
+    await second;
+    const [status, body] = await first;
+    assert.equal(status, 200);
+    assert.deepEqual(body.map(point => point.water_level), [1.4, 1.5]);
+    assert.deepEqual(await loadChart(station_id), [200, body]);
+  } finally {
+    release();
+    await first;
+    axios.get = originalGet;
+    StationArchive.find = originalArchive;
+    StationCoordinates.exists = originalExists;
+  }
 });
 
 test('visits are logged once per device per day, and only for real visitor IDs', async () => {
@@ -139,12 +265,6 @@ test('visits are logged once per device per day, and only for real visitor IDs',
   }
 });
 
-test('official records are premium, like History', async () => {
-  const response = await api.request('/details/water-records/08MF005');
-  assert.equal(response.status, 401);
-  assert.equal(response.headers['cache-control'], undefined);
-});
-
 test('alerts for a station are public and briefly cacheable', async () => {
   const { resetAlertCache } = require('../utilities/weatherAlerts');
   resetAlertCache();
@@ -159,6 +279,31 @@ test('alerts for a station are public and briefly cacheable', async () => {
   assert.deepEqual(response.body.alerts.map(alert => alert.name), ['rainfall warning']);
   assert.equal(response.headers['cache-control'], 'public, max-age=300');
   assert.equal((await api.request('/details/alerts/NOPE')).status, 404);
+});
+
+test('empty weather responses are retried', async () => {
+  const axios = require('axios');
+  const originalGet = axios.get;
+  const originalFind = StationCoordinates.findOne;
+  StationCoordinates.findOne = () => ({ lean: async () => ({ latitude: '49.38', longitude: '-121.45' }) });
+  let calls = 0;
+  const forecast = {
+    daily: { time: [], sunrise: [], sunset: [], weather_code: [], daylight_duration: [], temperature_2m_max: [12] },
+    daily_units: {}
+  };
+  axios.get = async () => ({ data: ++calls === 1 ? '' : forecast });
+  try {
+    const empty = await api.request('/details/weather/weekly/08RETRY');
+    assert.equal(empty.status, 500);
+    assert.deepEqual(empty.body, { error: 'Error fetching weekly weather data' });
+    const recovered = await api.request('/details/weather/weekly/08RETRY');
+    assert.equal(recovered.status, 200);
+    assert.deepEqual(recovered.body.temperature.max, [12]);
+    assert.equal(calls, 2);
+  } finally {
+    axios.get = originalGet;
+    StationCoordinates.findOne = originalFind;
+  }
 });
 
 test('batch readings can include when silent stations last reported', async () => {

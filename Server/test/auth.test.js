@@ -74,8 +74,10 @@ test('users can save their own settings but not anyone else\'s', async () => {
 });
 
 test('settings values are validated', async () => {
-  const body = { settings: { temperatureUnit: 'kelvin' } };
-  assert.equal((await api.request('/s/user_a', { method: 'POST', headers: bearer(sessionToken()), body })).status, 400);
+  const send = body => api.request('/s/user_a', { method: 'POST', headers: bearer(sessionToken()), body });
+  assert.equal((await send({ settings: { temperatureUnit: 'kelvin' } })).status, 400);
+  assert.equal((await send({ settings: [] })).status, 400);
+  assert.equal((await send({})).status, 400);
 });
 
 test('subscription routes need sign-in, except Apple\'s server notifications', async () => {

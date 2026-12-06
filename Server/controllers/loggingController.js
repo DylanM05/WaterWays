@@ -1,112 +1,63 @@
-const UserVisit = require('../models/UserVisits'); 
+const UserVisit = require('../models/UserVisits');
 
-// The website gives each browser a random UUID; nothing else is a valid visitor ID.
 const VISITOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-// Local date, matching the day boundaries the stats below use.
-const localDay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const localDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 exports.logUserVisit = async (req, res) => {
-  const { userId } = req.body;
-
+  const { userId } = req.body || {};
   if (typeof userId !== 'string' || !VISITOR_ID.test(userId)) {
     return res.status(400).json({ error: 'A valid userId is required' });
   }
-
   try {
-    // Stats count unique visitors, so one record per device per day is enough; repeat visits change nothing.
     const now = new Date();
-    await UserVisit.findOneAndUpdate(
-      { userId, day: localDay(now) },
-      { $setOnInsert: { userId, day: localDay(now), timestamp: now } },
-      { upsert: true }
-    );
-    res.status(200).json({ message: 'Visit logged' });
+    const day = localDay(now);
+    await UserVisit.findOneAndUpdate({ userId, day }, { $setOnInsert: { userId, day, timestamp: now } }, { upsert: true });
+    return res.status(200).json({ message: 'Visit logged' });
   } catch (error) {
     console.error('Error logging user visit:', error);
-    res.status(200).json({ message: 'Log attempt processed' });
+    return res.status(200).json({ message: 'Log attempt processed' });
   }
 };
 
-exports.getUniqueVisitorsToday = async (req, res) => {
-    try {
-      const startOfDay = new Date();
-      startOfDay.setHours(0, 0, 0, 0);
-
-      const endOfDay = new Date();
-      endOfDay.setHours(23, 59, 59, 999);
-
-      const uniqueUserIds = await UserVisit.distinct('userId', {
-        timestamp: { $gte: startOfDay, $lte: endOfDay }
-      });
-
-      res.status(200).json({ uniqueVisitorsToday: uniqueUserIds.length });
-
-    } catch (error) {
-      console.error('Error getting unique visitors count (today):', error);
-      res.status(500).json({ error: 'Failed to retrieve unique visitor count' });
-    }
+const dailyRange = now => {
+  const start = new Date(now), end = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  end.setHours(23, 59, 59, 999);
+  return { $gte: start, $lte: end };
 };
 
-exports.getUniqueVisitorsWeekly = async (req, res) => {
-    try {
-        const now = new Date();
-        const sevenDaysAgo = new Date(now);
-        sevenDaysAgo.setDate(now.getDate() - 7);
-        sevenDaysAgo.setHours(0, 0, 0, 0); // Start of the day 7 days ago
-
-        const uniqueUserIds = await UserVisit.distinct('userId', {
-            timestamp: { $gte: sevenDaysAgo, $lte: now } // From 7 days ago until now
-        });
-
-        res.status(200).json({ uniqueVisitorsLast7Days: uniqueUserIds.length });
-
-    } catch (error) {
-        console.error('Error getting unique visitors count (weekly):', error);
-        res.status(500).json({ error: 'Failed to retrieve unique visitor count' });
-    }
+const weeklyRange = now => {
+  const start = new Date(now);
+  start.setDate(now.getDate() - 7);
+  start.setHours(0, 0, 0, 0);
+  return { $gte: start, $lte: now };
 };
 
-exports.getUniqueVisitorsAllTime = async (req, res) => {
-    try {
-        const uniqueUserIds = await UserVisit.distinct('userId');
+async function countVisitors(timestamp) {
+  const [row] = await UserVisit.aggregate([
+    { $match: { userId: { $exists: true }, ...(timestamp && { timestamp }) } },
+    { $group: { _id: '$userId' } },
+    { $count: 'count' }
+  ]).allowDiskUse(true);
+  return row?.count ?? 0;
+}
 
-        res.status(200).json({ uniqueVisitorsAllTime: uniqueUserIds.length });
-
-    } catch (error) {
-        console.error('Error getting unique visitors count (all-time):', error);
-        res.status(500).json({ error: 'Failed to retrieve unique visitor count' });
-    }
+const visitorCounts = (...stats) => async (req, res) => {
+  const now = new Date();
+  try {
+    const pairs = await Promise.all(stats.map(async ([key, range]) => [key, await countVisitors(range?.(now))]));
+    return res.json(Object.fromEntries(pairs));
+  } catch (error) {
+    console.error('Error getting visitor stats:', error);
+    return res.status(500).json({ error: stats.length > 1 ? 'Failed to retrieve combined visitor stats' : 'Failed to retrieve unique visitor count' });
+  }
 };
 
-exports.getAllVisitorStats = async (req, res) => {
-    try {
-        const startOfDay = new Date();
-        startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date();
-        endOfDay.setHours(23, 59, 59, 999);
-        const uniqueDailyIds = await UserVisit.distinct('userId', {
-            timestamp: { $gte: startOfDay, $lte: endOfDay }
-        });
+const daily = ['uniqueVisitorsToday', dailyRange];
+const weekly = ['uniqueVisitorsLast7Days', weeklyRange];
+const allTime = ['uniqueVisitorsAllTime'];
 
-        const now = new Date();
-        const sevenDaysAgo = new Date(now);
-        sevenDaysAgo.setDate(now.getDate() - 7);
-        sevenDaysAgo.setHours(0, 0, 0, 0);
-        const uniqueWeeklyIds = await UserVisit.distinct('userId', {
-            timestamp: { $gte: sevenDaysAgo, $lte: now }
-        });
-
-        const uniqueAllTimeIds = await UserVisit.distinct('userId');
-
-        res.status(200).json({
-            uniqueVisitorsToday: uniqueDailyIds.length,
-            uniqueVisitorsLast7Days: uniqueWeeklyIds.length,
-            uniqueVisitorsAllTime: uniqueAllTimeIds.length
-        });
-
-    } catch (error) {
-        console.error('Error getting combined visitor stats:', error);
-        res.status(500).json({ error: 'Failed to retrieve combined visitor stats' });
-    }
-};
+exports.getUniqueVisitorsToday = visitorCounts(daily);
+exports.getUniqueVisitorsWeekly = visitorCounts(weekly);
+exports.getUniqueVisitorsAllTime = visitorCounts(allTime);
+exports.getAllVisitorStats = visitorCounts(daily, weekly, allTime);

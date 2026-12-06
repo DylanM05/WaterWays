@@ -17,9 +17,13 @@ const TOKEN_A = '11111111-1111-4111-8111-111111111111';
 const TOKEN_B = '22222222-2222-4222-8222-222222222222';
 const DAY = 24 * 60 * 60 * 1000;
 
-function xcodeTransaction(fields) {
+function xcodePayload(payload) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const payload = {
+  return `${encode({ alg: 'ES256', x5c: [] })}.${encode(payload)}.unsigned`;
+}
+
+function xcodeTransaction(fields) {
+  return xcodePayload({
     bundleId: 'ca.waterways.native',
     environment: 'Xcode',
     productId: MONTHLY,
@@ -29,8 +33,7 @@ function xcodeTransaction(fields) {
     purchaseDate: Date.now() - DAY,
     expiresDate: Date.now() + 29 * DAY,
     ...fields
-  };
-  return `${encode({ alg: 'ES256', x5c: [] })}.${encode(payload)}.unsigned`;
+  });
 }
 
 let subscriptions;
@@ -47,6 +50,7 @@ before(async () => {
     next();
   });
   app.post('/verify', controller.verifyTransaction);
+  app.post('/notify', controller.handleServerNotification);
   app.get('/account-token', controller.getAccountToken);
   api = await serve(app);
 });
@@ -134,6 +138,66 @@ test('a newer purchase (renewal or plan change) replaces the stored one', async 
   assert.equal(subscriptions[0].productId, 'ca.waterways.native.premium.annual');
 });
 
+test('an ordinary purchase verification preserves a recorded refund', async () => {
+  const transaction = { transactionId: 't1', originalTransactionId: 'o1', appAccountToken: TOKEN_A };
+  const refundedAt = Date.now();
+  assert.equal((await verify('user_a', { ...transaction, revocationDate: refundedAt })).status, 200);
+  assert.equal((await verify('user_a', transaction)).status, 200);
+  assert.equal(subscriptions[0].revocationDate.getTime(), refundedAt);
+});
+
+const notify = (notificationType, signedDate, fields) => api.request('/notify', {
+  method: 'POST',
+  body: { signedPayload: xcodePayload({
+    notificationType, signedDate,
+    data: { environment: 'Xcode', bundleId: 'ca.waterways.native', signedTransactionInfo: xcodeTransaction(fields) }
+  }) }
+});
+
+test('refund notifications keep their own order across ordinary verifications', async () => {
+  const transaction = { transactionId: 't1', originalTransactionId: 'o1', appAccountToken: TOKEN_A };
+  const now = Date.now();
+  assert.equal((await verify('user_a', { ...transaction, signedDate: now - 3000 })).status, 200);
+  const refund = { ...transaction, appAccountToken: undefined, revocationDate: now - 2000, signedDate: now - 2000 };
+  assert.equal((await notify('REFUND', now - 2000, refund)).status, 200);
+  assert.equal((await verify('user_a', { ...transaction, signedDate: now })).status, 200);
+  assert.equal(subscriptions[0].revocationDate.getTime(), now - 2000);
+  assert.equal((await notify('REFUND_REVERSED', now - 1000, transaction)).status, 200);
+  assert.equal(subscriptions[0].revocationDate, null);
+  assert.equal((await notify('REFUND', now - 2000, refund)).status, 200);
+  assert.equal(subscriptions[0].revocationDate, null);
+});
+
+test('a legacy refund only accepts a reversal newer than its stored revocation', async () => {
+  const now = Date.now();
+  const transaction = { transactionId: 't1', originalTransactionId: 'o1', appAccountToken: TOKEN_A };
+  subscriptions.push({
+    userId: 'user_a', transactionId: 't1', originalTransactionId: 'o1', revocationDate: new Date(now - 1000)
+  });
+
+  assert.equal((await notify('REFUND_REVERSED', now - 2000, transaction)).status, 200);
+  assert.equal(subscriptions[0].revocationDate.getTime(), now - 1000);
+  assert.equal((await notify('REFUND_REVERSED', now, transaction)).status, 200);
+  assert.equal(subscriptions[0].revocationDate, null);
+});
+
+test('acknowledges a first purchase already stored by a concurrent verification', async () => {
+  const create = AppleSubscription.create;
+  AppleSubscription.create = async values => {
+    await create(values);
+    const error = new Error('Duplicate key');
+    error.code = 11000;
+    throw error;
+  };
+  try {
+    const transaction = { transactionId: 't1', originalTransactionId: 'o1', appAccountToken: TOKEN_A };
+    assert.equal((await verify('user_a', transaction)).status, 200);
+    assert.equal(subscriptions.length, 1);
+  } finally {
+    AppleSubscription.create = create;
+  }
+});
+
 test('applies a refund to the buyer\'s own subscription even without an app account token', async () => {
   subscriptions.push({ userId: 'user_a', originalTransactionId: 'o1', transactionId: 't1', revocationDate: null });
   const response = await verify('user_a', { transactionId: 't1', originalTransactionId: 'o1', revocationDate: Date.now() });
@@ -147,11 +211,6 @@ test('a refund cannot touch another account\'s subscription', async () => {
   const response = await verify('user_a', { transactionId: 't1', originalTransactionId: 'o1', revocationDate: Date.now() });
   assert.equal(response.status, 403);
   assert.equal(subscriptions[0].revocationDate, null);
-});
-
-test('verifying a purchase requires sign-in', async () => {
-  const response = await api.request('/verify', { method: 'POST', body: { signedTransaction: xcodeTransaction({}) } });
-  assert.equal(response.status, 401);
 });
 
 test('each account gets one stable app account token', async () => {

@@ -1,183 +1,79 @@
 const Favorite = require('../models/Favorite');
+const { handle } = require('../utilities/cache');
 
-// One saved river per user, province and (case-insensitive) river name.
-function riverFavoriteId(province, riverName) {
-  return `river:${Buffer.from(`${province}|${riverName.toLowerCase()}`).toString('base64url')}`;
-}
+const cleanStr = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : null);
+const riverFavoriteId = (province, riverName) =>
+  `river:${Buffer.from(`${province}|${riverName.toLowerCase()}`).toString('base64url')}`;
+
+const authHandle = (errMsg, fn) => handle(errMsg, (req, res) =>
+  req.userId ? fn(req, res, String(req.userId)) : res.status(401).json({ error: 'Authentication required' })
+);
+
 exports.riverFavoriteId = riverFavoriteId;
 
-exports.addFavorite = async (req, res) => {
-  try {
-    const { stationId, stationName, province } = req.body;
-    const userId = req.userId;
-    if (!userId) {
-      return res.status(401).json({ error: 'Authentication required' });
-    }
-    if (!stationId || typeof stationId !== 'string' || stationId.startsWith('river:')) {
-      return res.status(400).json({ error: 'Valid station ID string is required' });
-    }
-    if (stationName && typeof stationName !== 'string') {
-      return res.status(400).json({ error: 'Station name must be a string' });
-    }
-    if (province && typeof province !== 'string') {
-      return res.status(400).json({ error: 'Province must be a string' });
-    }
-    const favorite = await Favorite.findOneAndUpdate(
-      { userId: userId.toString(), stationId },
-      {
-        $setOnInsert: {
-          userId: userId.toString(),
-          stationId,
-          favoriteType: 'station',
-          stationName: stationName || `Station ${stationId}`,
-          province: province || 'Unknown'
-        }
-      },
-      { upsert: true, new: true, runValidators: true }
-    );
-
-    return res.status(201).json({ message: 'Station added to favorites', favorite });
-  } catch (error) {
-    console.error('Error adding favorite:', error);
-    res.status(500).json({ error: 'Failed to add station to favorites' });
+exports.addFavorite = authHandle('Failed to add station to favorites', async (req, res, uid) => {
+  const { stationId, stationName, province } = req.body || {};
+  if (!stationId || typeof stationId !== 'string' || stationId.length > 64 || stationId.startsWith('river:')) {
+    return res.status(400).json({ error: 'Valid station ID string is required' });
   }
-};
+  if (stationName != null && typeof stationName !== 'string') return res.status(400).json({ error: 'Station name must be a string' });
+  if (province != null && typeof province !== 'string') return res.status(400).json({ error: 'Province must be a string' });
+  const favorite = await Favorite.findOneAndUpdate(
+    { userId: uid, stationId },
+    { $setOnInsert: { userId: uid, stationId, favoriteType: 'station', stationName: cleanStr(stationName, 200) || `Station ${stationId}`, province: cleanStr(province, 32) || 'Unknown' } },
+    { upsert: true, new: true, runValidators: true }
+  );
+  return res.status(201).json({ message: 'Station added to favorites', favorite });
+});
 
-exports.addRiverFavorite = async (req, res) => {
-  try {
-    const userId = req.userId;
-    const { riverName, province, stations } = req.body;
-    if (!userId) return res.status(401).json({ error: 'Authentication required' });
-    if (typeof riverName !== 'string' || !riverName.trim() || typeof province !== 'string' || !province.trim()) {
-      return res.status(400).json({ error: 'River name and province are required' });
-    }
-    if (!Array.isArray(stations) || stations.length === 0 || stations.length > 500) {
-      return res.status(400).json({ error: 'River must include between 1 and 500 stations' });
-    }
-
-    const normalizedStations = [...new Map(stations
-      .filter(station => station && typeof station.stationId === 'string' && station.stationId.trim())
-      .map(station => [station.stationId.trim(), {
-        stationId: station.stationId.trim(),
-        stationName: typeof station.stationName === 'string' ? station.stationName : `Station ${station.stationId.trim()}`,
-        province: typeof station.province === 'string' ? station.province : province.trim().toUpperCase(),
-        latitude: typeof station.latitude === 'string' ? station.latitude : null,
-        longitude: typeof station.longitude === 'string' ? station.longitude : null,
-        section: typeof station.section === 'string' ? station.section : null
-      }])).values()];
-    if (normalizedStations.length === 0) return res.status(400).json({ error: 'River contains no valid station IDs' });
-
-    const cleanRiverName = riverName.trim();
-    const cleanProvince = province.trim().toUpperCase();
-    const stationId = riverFavoriteId(cleanProvince, cleanRiverName);
-    const favorite = await Favorite.findOneAndUpdate(
-      { userId: userId.toString(), stationId, favoriteType: 'river' },
-      {
-        $set: {
-          userId: userId.toString(),
-          stationId,
-          favoriteType: 'river',
-          riverName: cleanRiverName,
-          province: cleanProvince,
-          stations: normalizedStations
-        }
-      },
-      { upsert: true, new: true, runValidators: true }
-    );
-
-    return res.status(201).json({ message: 'River added to favorites', favorite });
-  } catch (error) {
-    console.error('Error adding river favorite:', error);
-    return res.status(500).json({ error: 'Failed to add river to favorites' });
+exports.addRiverFavorite = authHandle('Failed to add river to favorites', async (req, res, uid) => {
+  const { riverName, province, stations } = req.body || {};
+  const cleanRiver = cleanStr(riverName, 200);
+  const cleanProv = cleanStr(province, 32)?.toUpperCase();
+  if (!cleanRiver || !cleanProv) return res.status(400).json({ error: 'River name and province are required' });
+  if (!Array.isArray(stations) || !stations.length || stations.length > 500) {
+    return res.status(400).json({ error: 'River must include between 1 and 500 stations' });
   }
-};
-
-exports.removeRiverFavorite = async (req, res) => {
-  try {
-    const userId = req.userId;
-    const { favoriteId } = req.params;
-    if (!userId) return res.status(401).json({ error: 'Authentication required' });
-    if (typeof favoriteId !== 'string' || !favoriteId.startsWith('river:')) {
-      return res.status(400).json({ error: 'Valid river favorite ID is required' });
-    }
-
-    const result = await Favorite.findOneAndDelete({
-      userId: userId.toString(),
-      stationId: favoriteId,
-      favoriteType: 'river'
+  const byId = new Map();
+  for (const s of stations) {
+    const id = cleanStr(s?.stationId, 64);
+    if (id) byId.set(id, {
+      stationId: id, stationName: cleanStr(s.stationName, 200) ?? `Station ${id}`,
+      province: cleanStr(s.province, 32) ?? cleanProv,
+      latitude: cleanStr(s.latitude, 32), longitude: cleanStr(s.longitude, 32), section: cleanStr(s.section, 200)
     });
-    if (!result) return res.status(404).json({ error: 'River favorite not found' });
-    return res.json({ message: 'River removed from favorites' });
-  } catch (error) {
-    console.error('Error removing river favorite:', error);
-    return res.status(500).json({ error: 'Failed to remove river from favorites' });
   }
-};
+  if (!byId.size) return res.status(400).json({ error: 'River contains no valid station IDs' });
+  const stationId = riverFavoriteId(cleanProv, cleanRiver);
+  const favorite = await Favorite.findOneAndUpdate(
+    { userId: uid, stationId, favoriteType: 'river' },
+    { $set: { userId: uid, stationId, favoriteType: 'river', riverName: cleanRiver, province: cleanProv, stations: [...byId.values()] } },
+    { upsert: true, new: true, runValidators: true }
+  );
+  return res.status(201).json({ message: 'River added to favorites', favorite });
+});
 
-exports.removeFavorite = async (req, res) => {
-  try {
-    const { stationId } = req.params;
+exports.removeRiverFavorite = authHandle('Failed to remove river from favorites', async (req, res, uid) => {
+  const { favoriteId } = req.params;
+  if (typeof favoriteId !== 'string' || !favoriteId.startsWith('river:')) return res.status(400).json({ error: 'Valid river favorite ID is required' });
+  const deleted = await Favorite.findOneAndDelete({ userId: uid, stationId: favoriteId, favoriteType: 'river' });
+  return deleted ? res.json({ message: 'River removed from favorites' }) : res.status(404).json({ error: 'River favorite not found' });
+});
 
-    if (!stationId || typeof stationId !== 'string') {
-      return res.status(400).json({ error: 'Valid station ID is required' });
-    }
-    const userId = req.userId;
+exports.removeFavorite = authHandle('Failed to remove station from favorites', async (req, res, uid) => {
+  const { stationId } = req.params;
+  if (!stationId || typeof stationId !== 'string') return res.status(400).json({ error: 'Valid station ID is required' });
+  const deleted = await Favorite.findOneAndDelete({ userId: uid, stationId });
+  return deleted ? res.json({ message: 'Station removed from favorites' }) : res.status(404).json({ error: 'Favorite not found' });
+});
 
-    if (!userId) {
-      return res.status(401).json({ error: 'Authentication required' });
-    }
+exports.getFavorites = authHandle('Failed to fetch favorites', async (req, res, uid) => {
+  const filter = req.query.includeRivers === 'true' ? { userId: uid } : { userId: uid, favoriteType: { $ne: 'river' } };
+  return res.json(await Favorite.find(filter).sort({ createdAt: -1 }).lean());
+});
 
-    const result = await Favorite.findOneAndDelete({ userId, stationId });
-    
-    if (!result) {
-      return res.status(404).json({ error: 'Favorite not found' });
-    }
-
-    res.json({ message: 'Station removed from favorites' });
-  } catch (error) {
-    console.error('Error removing favorite:', error);
-    res.status(500).json({ error: 'Failed to remove station from favorites' });
-  }
-};
-
-exports.getFavorites = async (req, res) => {
-  try {
-    const userId = req.userId;
-    if (!userId) {
-      return res.status(401).json({ error: 'Authentication required' });
-    }
-
-    // River favorites are opt-in so clients that only understand stations keep working.
-    const filter = req.query.includeRivers === 'true'
-      ? { userId }
-      : { userId, favoriteType: { $ne: 'river' } };
-    const favorites = await Favorite.find(filter).sort({ createdAt: -1 });
-    
-    res.json(favorites);
-  } catch (error) {
-    console.error('Error fetching favorites:', error);
-    res.status(500).json({ error: 'Failed to fetch favorites' });
-  }
-};
-
-exports.checkFavorite = async (req, res) => {
-  try {
-    const { stationId } = req.params;
-
-    if (!stationId || typeof stationId !== 'string') {
-      return res.status(400).json({ error: 'Valid station ID is required' });
-    }
-    const userId = req.userId;
-
-    if (!userId) {
-      return res.status(401).json({ error: 'Authentication required' });
-    }
-
-    const favorite = await Favorite.findOne({ userId, stationId });
-    
-    res.json({ isFavorite: !!favorite });
-  } catch (error) {
-    console.error('Error checking favorite status:', error);
-    res.status(500).json({ error: 'Failed to check favorite status' });
-  }
-};
+exports.checkFavorite = authHandle('Failed to check favorite status', async (req, res, uid) => {
+  const { stationId } = req.params;
+  if (!stationId || typeof stationId !== 'string') return res.status(400).json({ error: 'Valid station ID is required' });
+  return res.json({ isFavorite: Boolean(await Favorite.exists({ userId: uid, stationId })) });
+});

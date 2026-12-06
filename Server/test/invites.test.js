@@ -29,7 +29,7 @@ after(() => api.close());
 
 beforeEach(() => {
   fakeModel(Admin, [{ userId: 'user_admin', status: true }, { userId: 'user_former_admin', status: false }]);
-  invites = fakeModel(InviteLink, [{ code: CODE, createdBy: 'user_admin', isRedeemed: false, redeemedBy: null }]);
+  invites = fakeModel(InviteLink, [{ code: CODE, createdBy: 'user_admin', isRedeemed: false, redeemedBy: null, createdAt: new Date() }]);
   lifetime = fakeModel(LifetimePremium);
   InviteLink.create = async (doc) => {
     invites.push({ isRedeemed: false, redeemedBy: null, ...doc });

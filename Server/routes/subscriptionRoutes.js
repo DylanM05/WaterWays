@@ -1,20 +1,18 @@
-const express = require('express');
-const router = express.Router();
-const subscriptionController = require('../controllers/subscriptionController');
-const appleSubscriptionController = require('../controllers/appleSubscriptionController');
+const router = require('express').Router();
+const sub = require('../controllers/subscriptionController');
+const apple = require('../controllers/appleSubscriptionController');
 const { requireAuth } = require('../middleware/authMiddleware');
-const { strictLimiter, defaultLimiter } = require('../utilities/ratelimiter');
+const { strictLimiter, defaultLimiter, webhookLimiter } = require('../utilities/ratelimiter');
 
-// Everything except Apple's server notifications acts for a signed-in user.
-router.post('/cmcs', strictLimiter, requireAuth, subscriptionController.createMonthlyCheckoutSession);
-router.post('/cacs', strictLimiter, requireAuth, subscriptionController.createAnnualCheckoutSession);
-router.get('/status', requireAuth, subscriptionController.checkSubscriptionStatus);
-router.get('/apple/account-token', strictLimiter, requireAuth, appleSubscriptionController.getAccountToken);
-router.post('/apple/verify-transaction', defaultLimiter, requireAuth, appleSubscriptionController.verifyTransaction);
-router.post('/apple/notifications', appleSubscriptionController.handleServerNotification);
-router.get('/success', defaultLimiter, requireAuth, subscriptionController.handleSubscriptionSuccess);
-router.post('/cancel', strictLimiter, requireAuth, subscriptionController.cancelSubscription);
-router.post('/reactivate', strictLimiter, requireAuth, subscriptionController.reactivateSubscription);
-router.get('/billing-portal', strictLimiter, requireAuth, subscriptionController.createBillingPortalSession);
+router.post('/cmcs', strictLimiter, requireAuth, sub.createMonthlyCheckoutSession);
+router.post('/cacs', strictLimiter, requireAuth, sub.createAnnualCheckoutSession);
+router.get('/status', requireAuth, sub.checkSubscriptionStatus);
+router.get('/apple/account-token', strictLimiter, requireAuth, apple.getAccountToken);
+router.post('/apple/verify-transaction', defaultLimiter, requireAuth, apple.verifyTransaction);
+router.post('/apple/notifications', webhookLimiter, apple.handleServerNotification);
+router.get('/success', defaultLimiter, requireAuth, sub.handleSubscriptionSuccess);
+router.post('/cancel', strictLimiter, requireAuth, sub.cancelSubscription);
+router.post('/reactivate', strictLimiter, requireAuth, sub.reactivateSubscription);
+router.get('/billing-portal', strictLimiter, requireAuth, sub.createBillingPortalSession);
 
 module.exports = router;

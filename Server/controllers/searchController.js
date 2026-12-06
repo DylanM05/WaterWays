@@ -1,69 +1,46 @@
 const StationCoordinates = require('../models/StationCoordinates');
 const { splitStationName } = require('../utilities/riverNames');
+const { LruCache, encodeJson, sendEncoded } = require('../utilities/cache');
 
 const MAX_QUERY_LENGTH = 100;
-
-// Search text is matched literally; unescaped, it would run as a user-supplied regular expression.
-function searchRegex(query) {
-  return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-}
+const SEARCH_CACHE_TTL_SEC = 5 * 60;
+const searchCache = new LruCache({ maxEntries: 500 });
+const searchRegex = q => new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 
 function readQuery(req, res) {
-  const query = req.query.query;
-  if (typeof query !== 'string') {
-    res.status(400).json({ error: 'query is required' });
-    return null;
-  }
+  const { query } = req.query;
+  if (typeof query !== 'string') { res.status(400).json({ error: 'query is required' }); return null; }
   return query.trim().slice(0, MAX_QUERY_LENGTH);
 }
 
-exports.searchStationByName = async (req, res) => {
-  const searchQuery = readQuery(req, res);
-  if (searchQuery === null) return;
-  if (!searchQuery) return res.json([]);
-
+const searchHandler = (prefix, load) => async (req, res) => {
+  const query = readQuery(req, res);
+  if (query === null) return;
+  if (!query) return res.json([]);
   try {
-    const regex = searchRegex(searchQuery);
-  
-    const stations = await StationCoordinates.find({ stationName: regex }).limit(20);
-    res.json(stations);
+    const key = `${prefix}:${query.toLowerCase()}`;
+    const entry = await searchCache.cached(key, SEARCH_CACHE_TTL_SEC, async () => encodeJson(await load(query)));
+    return await sendEncoded(req, res, entry);
   } catch (error) {
     console.error('Search error:', error);
-    res.status(500).json({ error: 'An error occurred while searching' });
+    return res.status(500).json({ error: 'An error occurred while searching' });
   }
 };
 
-exports.searchAllRivers = async (req, res) => {
-  const rawQuery = readQuery(req, res);
-  if (rawQuery === null) return;
-  if (!rawQuery) return res.json([]);
+exports.searchStationByName = searchHandler('s', query =>
+  StationCoordinates.find({ stationName: searchRegex(query) }).limit(20).lean()
+);
 
-  try {
-    const searchQuery = rawQuery.toLowerCase();
-    const allStations = await StationCoordinates.find({ stationName: searchRegex(searchQuery) })
-      .limit(100)
-      .lean();
-    const groupedResults = {};
-    
-    // Same river names as /details/rivers, so a result opens that river's page.
-    allStations.forEach(station => {
-      const { riverName } = splitStationName(station.stationName);
-      if (!riverName.toLowerCase().includes(searchQuery)) return;
-      // Rivers such as the Red River exist in more than one province.
-      const key = `${station.province}|${riverName}`;
-      if (!groupedResults[key]) {
-        groupedResults[key] = {
-          stationName: riverName,
-          station_id: station.station_id,
-          province: station.province
-        };
-      }
-    });
-    
-    const uniqueResults = Object.values(groupedResults);
-    res.json(uniqueResults);
-  } catch (error) {
-    console.error('Search error:', error);
-    res.status(500).json({ error: 'An error occurred while searching' });
+exports.searchAllRivers = searchHandler('r', async rawQuery => {
+  const q = rawQuery.toLowerCase();
+  const stations = await StationCoordinates.find({ stationName: searchRegex(q) })
+    .select('stationName station_id province').limit(100).lean();
+  const grouped = new Map();
+  for (const s of stations) {
+    const { riverName } = splitStationName(s.stationName);
+    if (!riverName.toLowerCase().includes(q)) continue;
+    const key = `${s.province}|${riverName}`;
+    if (!grouped.has(key)) grouped.set(key, { stationName: riverName, station_id: s.station_id, province: s.province });
   }
-};
+  return [...grouped.values()];
+});

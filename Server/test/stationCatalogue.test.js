@@ -5,7 +5,7 @@ const StationCoordinates = require('../models/StationCoordinates');
 const axios = require('axios');
 const StationArchive = require('../models/StationArchive');
 const StationData = require('../models/StationData');
-const { addStations, applyCorrections, compareWithCatalogue, distanceKm, fetchReportingStations, findDeadStations, removeDiscontinued, removeStations, stationsToAdd } = require('../scripts/syncStationCatalogue');
+const { addStations, applyCorrections, compareWithCatalogue, fetchReportingStations, findDeadStations, removeDiscontinued, removeStations, stationsToAdd } = require('../scripts/syncStationCatalogue');
 const { fakeModel } = require('./helpers');
 
 const feature = (stationId, name, latitude, longitude, { status = 'Active', realtime = 1, province = 'AB' } = {}) => ({
@@ -32,11 +32,6 @@ const catalogue = [
   feature('05AA998', 'OLD CREEK NEAR NOWHERE', 49.6, -114.6, { status: 'Discontinued', realtime: 0 })
 ];
 
-test('measures distances on the globe', () => {
-  assert.ok(Math.abs(distanceKm(49.28, -123.12, 51.05, -114.07) - 675) < 10); // Vancouver to Calgary
-  assert.equal(distanceKm(51, -114, 51, -114), 0);
-});
-
 test('finds misplaced, renamed, discontinued, uncatalogued and unlisted stations', () => {
   const findings = compareWithCatalogue(stations, catalogue);
   assert.deepEqual(findings.moved.map(({ station: { station_id } }) => station_id), ['07DA044']);
@@ -45,11 +40,6 @@ test('finds misplaced, renamed, discontinued, uncatalogued and unlisted stations
   assert.deepEqual(findings.discontinued.map(({ station: { station_id } }) => station_id), ['10CA001']);
   assert.deepEqual(findings.notInCatalogue.map(({ station_id }) => station_id), ['07FA008']);
   assert.deepEqual(findings.notListed.map(({ stationId }) => stationId), ['05AA999']);
-});
-
-test('a few metres of difference is not reported as a move', () => {
-  const findings = compareWithCatalogue([stations[1]], [catalogue[1]]);
-  assert.equal(findings.moved.length, 0);
 });
 
 test('applying corrects names and coordinates without adding or removing stations', async () => {

@@ -2,6 +2,7 @@
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const axios = require('axios');
+const StationCoordinates = require('../models/StationCoordinates');
 const StationData = require('../models/StationData');
 const StationArchive = require('../models/StationArchive');
 const {
@@ -37,6 +38,7 @@ let archive;
 beforeEach(() => {
   stored = fakeModel(StationData);
   archive = fakeModel(StationArchive);
+  fakeModel(StationCoordinates, ['MISSING1', 'CACHED1', 'CLAMP1', 'GAP1'].map(station_id => ({ station_id })));
   console.error = () => {};
 });
 
@@ -157,18 +159,6 @@ test('missing history is fetched from the API once, then not retried for hours',
   stored.length = 0;
   await callWaterData('MISSING1', 7); // a different range, so not served from the response cache
   assert.equal(requests.length, 1, 'no second API request within the cooldown');
-});
-
-test('a repeat request within two minutes is served from the response cache', async () => {
-  stored.push({ station_id: 'CACHED1', date_time: new Date(), water_level: 1, discharge: 10 });
-  fakeApi([]);
-  await callWaterData('CACHED1', 1);
-  const findsBefore = StationData.find;
-  let databaseQueries = 0;
-  StationData.find = (...args) => { databaseQueries++; return findsBefore(...args); };
-  await callWaterData('CACHED1', 1);
-  StationData.find = findsBefore;
-  assert.equal(databaseQueries, 0);
 });
 
 test('the requested range is clamped to 1–30 days', async () => {

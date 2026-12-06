@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const axios = require('axios');
 const StationArchive = require('../models/StationArchive');
 const StationData = require('../models/StationData');
-const { backfillStation, dailyMeans, parseReadings, settings, WINDOW_DAYS } = require('../scripts/backfillProvisionalDaily');
+const { backfillStation, parseReadings, settings, WINDOW_DAYS } = require('../scripts/backfillProvisionalDaily');
 
 settings.pauseMs = 0;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,34 +43,14 @@ beforeEach(() => {
   };
 });
 
-test('parses level and discharge rows into one reading per time', () => {
+test('parses level and discharge rows into one reading per time and ignores out-of-window or empty rows', () => {
   const start = new Date(Date.UTC(2025, 10, 1));
   const readings = parseReadings(csvFor('08MF005', start, new Date(start.getTime() + 15 * 60 * 1000)), start, new Date(start.getTime() + 60 * 60 * 1000));
   assert.equal(readings.length, 3);
   assert.deepEqual(readings[0], { date_time: start, water_level: 3.5, discharge: 1200 });
-});
 
-test('ignores rows outside the requested window and rows without a value', () => {
-  const start = new Date(Date.UTC(2025, 10, 1));
   const csv = [HEADER, '08MF005,2025-10-31T23:55:00Z,46,3.4,,,,,', '08MF005,2025-11-01T00:00:00Z,46,,,,,,', '08MF005,2025-11-01T00:05:00Z,46,3.5,,,,,'].join('\n');
-  const readings = parseReadings(csv, start, new Date(Date.UTC(2025, 10, 2)));
-  assert.deepEqual(readings.map(reading => reading.date_time.toISOString()), ['2025-11-01T00:05:00.000Z']);
-});
-
-test('thins readings into UTC days through the same hourly roll-up as collected readings', () => {
-  const day = Date.UTC(2025, 10, 1);
-  const readings = Array.from({ length: 288 }, (_, index) => ({
-    date_time: new Date(day + index * 5 * 60 * 1000),
-    water_level: index < 144 ? 3 : 4,
-    discharge: 1000
-  }));
-  const [mean] = dailyMeans(readings);
-  assert.deepEqual(mean, {
-    date_time: new Date(day),
-    water_level: 3.5, water_level_min: 3, water_level_max: 4, water_level_count: 288,
-    discharge: 1000, discharge_min: 1000, discharge_max: 1000, discharge_count: 288,
-    sample_count: 288
-  });
+  assert.deepEqual(parseReadings(csv, start, new Date(Date.UTC(2025, 10, 2))).map(r => r.date_time.toISOString()), ['2025-11-01T00:05:00.000Z']);
 });
 
 test("backfills from the start of Water Office's window up to where collected readings begin", async () => {

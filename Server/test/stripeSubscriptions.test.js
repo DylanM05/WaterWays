@@ -10,6 +10,12 @@ require.cache[stripePath] = {
   filename: stripePath,
   loaded: true,
   exports: () => ({
+    webhooks: {
+      constructEvent(body, signature) {
+        if (!Buffer.isBuffer(body) || signature !== 'verified') throw new Error('Invalid signature');
+        return JSON.parse(body);
+      }
+    },
     subscriptions: {
       list: async ({ customer }) => {
         if (stripeDown) throw new Error('Stripe is unavailable');
@@ -117,9 +123,32 @@ test('users without a Stripe customer are on the free plan', async () => {
 });
 
 test('a customer with no subscriptions at all is set to free', async () => {
+  customers[0].cancelAtPeriodEnd = true;
   const updated = await controller.syncStripeDataToDB('cus_1');
   assert.equal(updated.subscriptionStatus, 'none');
   assert.equal(updated.plan, 'free');
+  assert.equal(updated.cancelAtPeriodEnd, false);
+});
+
+test('Stripe webhook distinguishes invalid delivery, retryable failure, and success', async () => {
+  const app = require('express')();
+  app.post('/', require('express').raw({ type: 'application/json' }), controller.handleStripeWebhook);
+  const api = await require('./helpers').serve(app);
+  const body = { type: 'customer.subscription.updated', data: { object: { customer: 'cus_1' } } };
+  const send = signature => api.request('/', { method: 'POST', headers: { 'stripe-signature': signature }, body });
+  try {
+    assert.equal((await send('invalid')).status, 400);
+    stripeDown = true;
+    assert.equal((await send('verified')).status, 500);
+    const standalonePayment = { type: 'payment_intent.succeeded', data: { object: { customer: null } } };
+    assert.equal((await api.request('/', {
+      method: 'POST', headers: { 'stripe-signature': 'verified' }, body: standalonePayment
+    })).status, 200);
+    stripeDown = false;
+    assert.equal((await send('verified')).status, 200);
+  } finally {
+    await api.close();
+  }
 });
 
 test('a subscription-deleted webhook updates the membership straight away', async () => {

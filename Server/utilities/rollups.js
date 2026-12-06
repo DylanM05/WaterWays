@@ -1,75 +1,64 @@
-// Rolling water readings up into coarser tiers: five-minute readings into hours, hours into days.
-// Each figure keeps its mean, min, max and how many readings it covers per metric, so coarser figures
-// built from it (daily from hourly) have exactly the mean of the underlying readings, and no peak is lost.
-
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const METRICS = ['water_level', 'discharge'];
+const startOf = (date, unitMs) => Math.floor(date.getTime() / unitMs) * unitMs;
 
-const startOf = (date, unitMs) => new Date(Math.floor(date.getTime() / unitMs) * unitMs);
-
-function groupBy(items, keyFor) {
-  const groups = new Map();
+function rollup(items, unitMs, weighted) {
+  const buckets = new Map();
   for (const item of items) {
-    const key = keyFor(item);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(item);
+    const key = startOf(item.date_time, unitMs);
+    let b = buckets.get(key);
+    if (!b) {
+      b = { sample_count: 0, water_level: [0, Infinity, -Infinity, 0], discharge: [0, Infinity, -Infinity, 0] };
+      buckets.set(key, b);
+    }
+    b.sample_count += weighted ? (item.sample_count || 0) : 1;
+    for (const metric of METRICS) {
+      const val = item[metric];
+      if (typeof val !== 'number') continue;
+      const w = weighted ? (item[`${metric}_count`] ?? item.sample_count ?? 1) : 1;
+      const lo = weighted ? (item[`${metric}_min`] ?? val) : val;
+      const hi = weighted ? (item[`${metric}_max`] ?? val) : val;
+      const acc = b[metric];
+      acc[0] += val * w;
+      if (lo < acc[1]) acc[1] = lo;
+      if (hi > acc[2]) acc[2] = hi;
+      acc[3] += w;
+    }
   }
-  return [...groups.entries()].sort(([a], [b]) => a - b);
-}
-
-/** Five-minute readings (time-ordered, already cleaned) to one figure per UTC hour. */
-function hourlyFromReadings(readings) {
-  return groupBy(readings, reading => startOf(reading.date_time, HOUR_MS).getTime()).map(([hour, members]) => {
-    const figure = { date_time: new Date(hour), sample_count: members.length };
-    for (const metric of METRICS) {
-      const values = members.map(member => member[metric]).filter(value => typeof value === 'number');
-      figure[metric] = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-      figure[`${metric}_min`] = values.length ? Math.min(...values) : null;
-      figure[`${metric}_max`] = values.length ? Math.max(...values) : null;
-      figure[`${metric}_count`] = values.length;
+  return [...buckets.entries()].sort(([a], [b]) => a - b).map(([time, b]) => {
+    const fig = { date_time: new Date(time), sample_count: b.sample_count };
+    for (const m of METRICS) {
+      const [sum, lo, hi, count] = b[m];
+      fig[m] = count ? sum / count : null;
+      fig[`${m}_min`] = lo === Infinity ? null : lo;
+      fig[`${m}_max`] = hi === -Infinity ? null : hi;
+      fig[`${m}_count`] = count;
     }
-    return figure;
+    return fig;
   });
 }
 
-/** Hourly figures to one figure per UTC day; means are weighted by how many readings each hour had. */
-function dailyFromHourly(hours) {
-  return groupBy(hours, hour => startOf(hour.date_time, DAY_MS).getTime()).map(([day, members]) => {
-    const figure = { date_time: new Date(day), sample_count: members.reduce((sum, member) => sum + (member.sample_count || 0), 0) };
-    for (const metric of METRICS) {
-      const present = members.filter(member => typeof member[metric] === 'number');
-      // Hours stored before per-metric counts existed fall back to their overall reading count.
-      const weight = member => member[`${metric}_count`] ?? member.sample_count ?? 1;
-      const totalWeight = present.reduce((sum, member) => sum + weight(member), 0);
-      figure[metric] = totalWeight ? present.reduce((sum, member) => sum + member[metric] * weight(member), 0) / totalWeight : null;
-      figure[`${metric}_min`] = present.length ? Math.min(...present.map(member => member[`${metric}_min`] ?? member[metric])) : null;
-      figure[`${metric}_max`] = present.length ? Math.max(...present.map(member => member[`${metric}_max`] ?? member[metric])) : null;
-      figure[`${metric}_count`] = totalWeight;
-    }
-    return figure;
-  });
-}
+const hourlyFromReadings = readings => rollup(readings, HOUR_MS, false);
+const dailyFromHourly = hours => rollup(hours, DAY_MS, true);
 
-/**
- * Five-minute readings plus hourly figures for the stretch where only hours are kept, as one time-ordered
- * series. An hourly figure is placed at the middle of its hour, and skipped if that hour still has readings.
- */
 function readingsWithHourly(readings, hours) {
-  const coveredHours = new Set(readings.map(reading => startOf(reading.date_time, HOUR_MS).getTime()));
-  const hourly = hours
-    .filter(hour => !coveredHours.has(startOf(hour.date_time, HOUR_MS).getTime()))
-    .map(hour => ({
-      date_time: new Date(hour.date_time.getTime() + HOUR_MS / 2),
-      water_level: hour.water_level ?? null,
-      discharge: hour.discharge ?? null,
-      // The hour's own range, so highs and lows over the chart stay exact.
-      water_level_min: hour.water_level_min ?? null,
-      water_level_max: hour.water_level_max ?? null,
-      discharge_min: hour.discharge_min ?? null,
-      discharge_max: hour.discharge_max ?? null
-    }));
-  return [...hourly, ...readings].sort((a, b) => a.date_time - b.date_time);
+  const covered = new Set(readings.map(r => startOf(r.date_time, HOUR_MS)));
+  const merged = [];
+  for (const h of hours) {
+    if (covered.has(startOf(h.date_time, HOUR_MS))) continue;
+    merged.push({
+      date_time: new Date(h.date_time.getTime() + HOUR_MS / 2),
+      water_level: h.water_level ?? null,
+      discharge: h.discharge ?? null,
+      water_level_min: h.water_level_min ?? null,
+      water_level_max: h.water_level_max ?? null,
+      discharge_min: h.discharge_min ?? null,
+      discharge_max: h.discharge_max ?? null
+    });
+  }
+  for (const r of readings) merged.push(r);
+  return merged.sort((a, b) => a.date_time.getTime() - b.date_time.getTime());
 }
 
 module.exports = { HOUR_MS, dailyFromHourly, hourlyFromReadings, readingsWithHourly };

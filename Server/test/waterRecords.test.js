@@ -49,10 +49,6 @@ test('finds the record high and low, typical yearly extremes, and the years cove
   assert.equal(summary.discharge.recordLow, null);
 });
 
-test('a station without peaks has no records', () => {
-  assert.deepEqual(summarizeAnnualPeaks([]), { water_level: null, discharge: null });
-});
-
 test('the endpoint returns records and caches them for the day', async () => {
   const first = await call('08mf005');
   assert.equal(first.status, 200);

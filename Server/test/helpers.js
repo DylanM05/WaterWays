@@ -1,6 +1,7 @@
 // Shared test helpers. Tests never touch MongoDB: models are swapped for in-memory stores.
 const crypto = require('crypto');
 const http = require('http');
+const { brotliDecompressSync, gunzipSync } = require('node:zlib');
 
 function matchesCondition(value, condition) {
   if (condition instanceof RegExp) return typeof value === 'string' && condition.test(value);
@@ -27,7 +28,9 @@ function matchesCondition(value, condition) {
   return value === condition;
 }
 
-const matches = (doc, filter = {}) => Object.entries(filter).every(([key, condition]) => matchesCondition(doc[key], condition));
+const matches = (doc, filter = {}) => Object.entries(filter).every(([key, condition]) =>
+  key === '$or' ? condition.some(branch => matches(doc, branch)) : matchesCondition(doc[key], condition)
+);
 
 // A query that can be awaited directly or chained like Mongoose's (.sort(), .limit(), .lean(), .select()).
 function query(getDocs, { single = false } = {}) {
@@ -124,15 +127,24 @@ function fakeModel(Model, documents = []) {
     bulkWrite: async (operations) => {
       let upsertedCount = 0;
       let modifiedCount = 0;
+      const keyOf = (obj, keys) => keys.map(k => (obj[k] instanceof Date ? obj[k].getTime() : String(obj[k]))).join('\0');
+      const firstFilter = operations[0]?.updateOne?.filter;
+      const flatKeys = firstFilter && Object.values(firstFilter).every(v => v == null || typeof v !== 'object' || v instanceof Date)
+        ? Object.keys(firstFilter) : null;
+      const index = flatKeys && operations.length > 50
+        ? new Map(docs.map(doc => [keyOf(doc, flatKeys), doc])) : null;
       for (const { updateOne } of operations) {
-        const doc = docs.find(candidate => matches(candidate, updateOne.filter));
+        const key = index ? keyOf(updateOne.filter, flatKeys) : null;
+        const doc = index ? index.get(key) : docs.find(candidate => matches(candidate, updateOne.filter));
         if (doc) {
           if (updateOne.update.$set) {
             apply(doc, updateOne.update);
             modifiedCount++;
           }
         } else if (updateOne.upsert) {
-          docs.push({ ...updateOne.filter, ...(updateOne.update.$setOnInsert || {}), ...(updateOne.update.$set || {}) });
+          const created = { ...updateOne.filter, ...(updateOne.update.$setOnInsert || {}), ...(updateOne.update.$set || {}) };
+          docs.push(created);
+          if (index) index.set(key, created);
           upsertedCount++;
         }
       }
@@ -163,9 +175,12 @@ async function serve(app) {
       method,
       headers: payload === undefined ? headers : { 'Content-Type': 'application/json', ...headers }
     }, (res) => {
-      let text = '';
-      res.on('data', chunk => { text += chunk; });
+      const chunks = [];
+      res.on('data', chunk => { chunks.push(chunk); });
       res.on('end', () => {
+        const bytes = Buffer.concat(chunks);
+        const enc = res.statusCode === 200 ? res.headers['content-encoding'] : null;
+        const text = (enc === 'gzip' ? gunzipSync(bytes) : enc === 'br' ? brotliDecompressSync(bytes) : bytes).toString();
         let json;
         try { json = JSON.parse(text); } catch { json = undefined; }
         resolve({ status: res.statusCode, headers: res.headers, text, body: json });

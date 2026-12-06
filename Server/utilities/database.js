@@ -1,10 +1,6 @@
+const path = require('path');
 const mongoose = require('mongoose');
 
-/**
- * Connects to MongoDB, retrying until it succeeds. Mongoose doesn't retry a failed first connection, so
- * one failed attempt at startup (say, the database restarting) would leave every request timing out until
- * the server was restarted. Once connected, the driver reconnects by itself after later drops.
- */
 async function connectWithRetry(uri, {
   onConnected = () => {},
   connect = target => mongoose.connect(target),
@@ -28,4 +24,30 @@ async function connectWithRetry(uri, {
 const STATES = ['disconnected', 'connected', 'connecting', 'disconnecting'];
 const databaseState = () => STATES[mongoose.connection.readyState] || 'unknown';
 
-module.exports = { connectWithRetry, databaseState };
+async function runPool(items, concurrency, task) {
+  let index = 0;
+  const worker = async () => {
+    while (index < items.length) await task(items[index++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+}
+
+function runScript(main, errorPrefix = '') {
+  require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+  Promise.resolve().then(async () => {
+    const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
+    if (!mongoUri) throw new Error('Set MONGO_URI or MONGODB_URI before running this script.');
+    await mongoose.connect(mongoUri);
+    await main(mongoose.connection.db);
+  }).catch(error => {
+    console.error(errorPrefix ? `${errorPrefix}: ${error.message}` : error.message);
+    process.exitCode = 1;
+  }).finally(() => (mongoose.connection.readyState ? mongoose.disconnect() : undefined));
+}
+
+async function allStationIds(StationCoordinates, filter = {}) {
+  const docs = await StationCoordinates.find({ station_id: { $exists: true, $ne: '' }, ...filter }).select('station_id').lean();
+  return [...new Set(docs.map(s => s.station_id))];
+}
+
+module.exports = { allStationIds, connectWithRetry, databaseState, runPool, runScript };
