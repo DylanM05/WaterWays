@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { splitStationName } = require('../utilities/riverNames');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
-const { cleanReadings } = require('../utilities/waterQuality');
+const { cleanReadings, plausibleDischarge, plausibleLevel } = require('../utilities/waterQuality');
 const { boundedCache } = require('../utilities/boundedCache');
 const { encodeJson, sendEncoded } = require('../utilities/responseCache');
 const express = require('express');
@@ -70,6 +70,51 @@ test('removes sentinel values and isolated spikes from readings', () => {
   assert.equal(cleaned[10].water_level, null);
   assert.equal(cleaned[20].water_level, null);
   assert.equal(cleaned[15].water_level, readings[15].water_level);
+});
+
+// The spike filter as first written: a Hampel filter computing both medians for every reading.
+function referenceSpikes(values) {
+  const median = list => {
+    const sorted = [...list].sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  };
+  const present = values.filter(value => value !== null).sort((a, b) => a - b);
+  const at = fraction => present[Math.min(present.length - 1, Math.floor(fraction * (present.length - 1)))];
+  const normalRange = present.length ? at(0.99) - at(0.01) : 0;
+  return values.map((value, index) => {
+    const neighbours = values.slice(Math.max(0, index - 6), index + 7).filter((other, j) => j !== Math.min(index, 6) && other !== null);
+    if (value === null || neighbours.length < 4) return false;
+    const centre = median(neighbours);
+    const spread = median(neighbours.map(neighbour => Math.abs(neighbour - centre)));
+    return Math.abs(value - centre) > Math.max(6 * 1.4826 * spread, normalRange, Math.abs(centre) * 0.1, 0.1);
+  });
+}
+
+test('the spike filter gives exactly the original Hampel filter\'s result on a month of noisy readings', () => {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const start = Date.UTC(2026, 9, 1);
+  const readings = [];
+  for (let index = 0; index < 8640; index++) {
+    if (random() < 0.01) continue; // gaps
+    const daily = Math.sin((index / 288) * 2 * Math.PI);
+    let level = 2 + 0.3 * daily + (random() - 0.5) * 0.02 + (index > 4320 ? 0.8 : 0); // with a step change
+    let discharge = random() < 0.05 ? null : 40 + 10 * daily + (random() - 0.5);
+    if (random() < 0.003) level += (random() < 0.5 ? -1 : 1) * (2 + random() * 5);
+    if (random() < 0.003 && discharge !== null) discharge *= 5;
+    if (random() < 0.002) level = -99999;
+    readings.push({ date_time: new Date(start + index * 5 * 60 * 1000), water_level: Math.round(level * 1000) / 1000, discharge });
+  }
+  const levels = readings.map(reading => plausibleLevel(reading.water_level));
+  const discharges = readings.map(reading => plausibleDischarge(reading.discharge));
+  const levelSpikes = referenceSpikes(levels);
+  const dischargeSpikes = referenceSpikes(discharges);
+  const expected = readings
+    .map((reading, index) => ({ ...reading, water_level: levelSpikes[index] ? null : levels[index], discharge: dischargeSpikes[index] ? null : discharges[index] }))
+    .filter(reading => reading.water_level !== null || reading.discharge !== null);
+  assert.ok(levelSpikes.filter(Boolean).length > 10 && dischargeSpikes.filter(Boolean).length > 5, 'the data has spikes to find');
+  assert.deepEqual(cleanReadings(readings), expected);
 });
 
 test('a bounded cache keeps its entries under maxKeys and its strings under maxBytes', () => {

@@ -17,9 +17,13 @@ const TOKEN_A = '11111111-1111-4111-8111-111111111111';
 const TOKEN_B = '22222222-2222-4222-8222-222222222222';
 const DAY = 24 * 60 * 60 * 1000;
 
-function xcodeTransaction(fields) {
+function unsigned(payload) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const payload = {
+  return `${encode({ alg: 'ES256', x5c: [] })}.${encode(payload)}.unsigned`;
+}
+
+function xcodeTransaction(fields) {
+  return unsigned({
     bundleId: 'ca.waterways.native',
     environment: 'Xcode',
     productId: MONTHLY,
@@ -29,8 +33,7 @@ function xcodeTransaction(fields) {
     purchaseDate: Date.now() - DAY,
     expiresDate: Date.now() + 29 * DAY,
     ...fields
-  };
-  return `${encode({ alg: 'ES256', x5c: [] })}.${encode(payload)}.unsigned`;
+  });
 }
 
 let subscriptions;
@@ -47,6 +50,7 @@ before(async () => {
     next();
   });
   app.post('/verify', controller.verifyTransaction);
+  app.post('/notify', controller.handleServerNotification);
   app.get('/account-token', controller.getAccountToken);
   api = await serve(app);
 });
@@ -214,4 +218,80 @@ test('each account gets one stable app account token', async () => {
   assert.match(first.body.appAccountToken, /^[0-9a-f-]{36}$/);
   assert.equal(second.body.appAccountToken, first.body.appAccountToken);
   assert.equal(accounts.length, 1);
+});
+
+const notify = (notificationType, signedDate, fields, signedRenewalInfo) => api.request('/notify', {
+  method: 'POST',
+  body: {
+    signedPayload: unsigned({
+      notificationType,
+      signedDate,
+      data: { environment: 'Xcode', bundleId: 'ca.waterways.native', signedTransactionInfo: xcodeTransaction(fields), signedRenewalInfo }
+    })
+  }
+});
+
+test('a refund reversal restores access, and a stale refund delivered after it does not revoke again', async () => {
+  const now = Date.now();
+  const purchase = { transactionId: 't1', originalTransactionId: 'o1', appAccountToken: TOKEN_A, signedDate: now - 3000 };
+  assert.equal((await verify('user_a', purchase)).status, 200);
+  const refund = { ...purchase, signedDate: now - 2000, revocationDate: now - 2000 };
+  assert.equal((await notify('REFUND', now - 2000, refund)).status, 200);
+  assert.ok(subscriptions[0].revocationDate instanceof Date);
+
+  assert.equal((await verify('user_a', { ...purchase, signedDate: now })).status, 200);
+  assert.ok(subscriptions[0].revocationDate instanceof Date);
+  assert.equal((await notify('REFUND_REVERSED', now - 1000, { ...purchase, signedDate: now - 1000 })).status, 200);
+  assert.equal(subscriptions[0].revocationDate, null);
+  assert.equal((await notify('REFUND', now - 2000, { ...refund, appAccountToken: undefined })).status, 200);
+  assert.equal(subscriptions[0].revocationDate, null);
+});
+
+test('a refund stored before refund ordering existed only accepts a newer reversal', async () => {
+  const now = Date.now();
+  const purchase = { transactionId: 't1', originalTransactionId: 'o1', appAccountToken: TOKEN_A };
+  subscriptions.push({ userId: 'user_a', originalTransactionId: 'o1', transactionId: 't1', revocationDate: new Date(now - 1000) });
+  assert.equal((await notify('REFUND_REVERSED', now - 2000, purchase)).status, 200);
+  assert.equal(subscriptions[0].revocationDate.getTime(), now - 1000);
+  assert.equal((await notify('REFUND_REVERSED', now, purchase)).status, 200);
+  assert.equal(subscriptions[0].revocationDate, null);
+});
+
+test('of two concurrent renewals, the newer purchase wins', async () => {
+  // A renewal stored t2 after this request read the row, while it still held t1.
+  const stale = { userId: 'user_a', originalTransactionId: 'o1', transactionId: 't1', purchaseDate: new Date(Date.now() - 40 * DAY) };
+  subscriptions.push({ ...stale, transactionId: 't2', purchaseDate: new Date(Date.now() - 10 * DAY) });
+  const findOne = AppleSubscription.findOne;
+  AppleSubscription.findOne = filter => (filter.originalTransactionId ? Promise.resolve(stale) : findOne(filter));
+  try {
+    const response = await verify('user_a', { transactionId: 't3', originalTransactionId: 'o1', appAccountToken: TOKEN_A });
+    assert.equal(response.status, 200);
+  } finally {
+    AppleSubscription.findOne = findOne;
+  }
+  assert.equal(subscriptions[0].transactionId, 't3');
+});
+
+test('a concurrent first purchase is accepted only for the same owner', async () => {
+  const purchase = { transactionId: 't1', originalTransactionId: 'o1', appAccountToken: TOKEN_A };
+  for (const owner of ['user_a', 'user_b']) {
+    subscriptions.length = 0;
+    AppleSubscription.create = async fields => {
+      subscriptions.push({ ...fields, userId: owner });
+      throw Object.assign(new Error('duplicate'), { code: 11000 });
+    };
+    const response = await verify('user_a', purchase);
+    assert.equal(response.status, owner === 'user_a' ? 200 : 409);
+    assert.equal(subscriptions.length, 1);
+    assert.equal(subscriptions[0].userId, owner);
+  }
+});
+
+test('delayed renewal information cannot undo a newer cancellation', async () => {
+  const purchase = { transactionId: 't1', originalTransactionId: 'o1', appAccountToken: TOKEN_A };
+  const now = Date.now();
+  const renewal = (autoRenewStatus, signedDate) => unsigned({ environment: 'Xcode', originalTransactionId: 'o1', autoRenewStatus, signedDate });
+  assert.equal((await notify('DID_CHANGE_RENEWAL_STATUS', now, purchase, renewal(0, now))).status, 200);
+  assert.equal((await notify('DID_CHANGE_RENEWAL_STATUS', now, purchase, renewal(1, now - 1000))).status, 200);
+  assert.equal(subscriptions[0].autoRenewEnabled, false);
 });
