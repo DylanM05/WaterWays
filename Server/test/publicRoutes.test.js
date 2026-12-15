@@ -318,3 +318,40 @@ test('per-station results are cached for listed stations only, so made-up ids ca
     StationArchive.findOne = originalFindOne;
   }
 });
+
+test('concurrent batch requests share each station\'s queries, and look up last-reported dates and trends together', async () => {
+  const StationArchive = require('../models/StationArchive');
+  fakeModel(StationArchive, []);
+  const now = Date.now();
+  fakeModel(StationData, Array.from({ length: 6 }, (_, index) => ({
+    station_id: '08SHARED', date_time: new Date(now - index * 5 * 60 * 1000), water_level: 2, discharge: 50
+  })));
+  // Slow queries, so requests and lookups overlap when they can.
+  const events = [];
+  const slow = (Model, method, name) => {
+    const original = Model[method];
+    Model[method] = (...args) => {
+      const station = args[0].station_id;
+      events.push(`${name} ${station} start`);
+      const query = original(...args);
+      const then = query.then;
+      query.then = (resolve, reject) => new Promise(done => setTimeout(done, 30))
+        .then(() => events.push(`${name} ${station} end`))
+        .then(() => then(resolve, reject));
+      return query;
+    };
+    return () => { Model[method] = original; };
+  };
+  const restore = [slow(StationData, 'find', 'readings'), slow(StationArchive, 'findOne', 'archive')];
+  try {
+    // 08SHARED reports; 05OC001 is listed but silent.
+    const url = '/details/latest-water-data?ids=08SHARED,05OC001&includeTrend=true&includeLastReported=true';
+    const responses = await Promise.all(Array.from({ length: 5 }, () => api.request(url)));
+    assert.ok(responses.every(response => response.body.readings['08SHARED'].water_level === 2 && response.body.trends['08SHARED']));
+    // A station without readings isn't cached, so only 08SHARED's count is fixed: one latest reading, one trend.
+    assert.equal(events.filter(event => event === 'readings 08SHARED start').length, 2);
+    assert.ok(events.lastIndexOf('readings 08SHARED start') < events.indexOf('archive 05OC001 end'), 'the trend query doesn\'t wait for the archive lookups');
+  } finally {
+    restore.forEach(undo => undo());
+  }
+});

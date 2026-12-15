@@ -477,11 +477,12 @@ exports.getWeeklyWeather = async (req, res) => {
 const LATEST_READING_CACHE_TTL_SECONDS = 2 * 60;
 const MAX_BATCH_STATIONS = 100;
 
+// Concurrent misses for a station share one query (cached() is a singleflight).
 async function findLatestReading(stationId) {
-  const cacheKey = `latest-${stationId}`;
-  const cached = waterDataCache.get(cacheKey);
-  if (cached) return cached;
+  return (await waterDataCache.cached(`latest-${stationId}`, LATEST_READING_CACHE_TTL_SECONDS, () => loadLatestReading(stationId))) ?? null;
+}
 
+async function loadLatestReading(stationId) {
   // Enough recent history (~12 hours) to judge whether the newest reading is a spike.
   const recent = await StationData.find({ station_id: stationId })
     .sort({ date_time: -1 })
@@ -489,16 +490,15 @@ async function findLatestReading(stationId) {
     .select('station_id date_time water_level discharge')
     .lean();
   const record = cleanReadings(recent.reverse()).pop();
-  if (!record) return null;
+  // undefined isn't cached, so a station without readings is looked up again next time.
+  if (!record) return undefined;
 
-  const reading = {
+  return {
     date_time: record.date_time.toISOString().slice(0, 19).replace('T', ' '),
     water_level: record.water_level ?? null,
     discharge: record.discharge ?? null,
     station_id: record.station_id
   };
-  waterDataCache.set(cacheKey, reading, LATEST_READING_CACHE_TTL_SECONDS);
-  return reading;
 }
 
 exports.getLatestWaterData = async (req, res) => {
@@ -519,9 +519,10 @@ exports.getLatestWaterData = async (req, res) => {
 // The date of a station's newest stored figure, for stations with no recent readings (e.g. seasonal gauges).
 const LAST_REPORTED_CACHE_TTL_SECONDS = 60 * 60;
 async function lastReportedDate(stationId) {
-  const cacheKey = `last-reported-${stationId}`;
-  const cached = waterDataCache.get(cacheKey);
-  if (cached !== undefined) return cached;
+  return (await waterDataCache.cached(`last-reported-${stationId}`, LAST_REPORTED_CACHE_TTL_SECONDS, () => loadLastReportedDate(stationId))) ?? null;
+}
+
+async function loadLastReportedDate(stationId) {
   let date = null;
   // Newest tier first; each lookup uses the station/period/date index.
   for (const period of ['hourly', 'daily', 'monthly']) {
@@ -532,8 +533,8 @@ async function lastReportedDate(stationId) {
       break;
     }
   }
-  if (date || await isListedStation(stationId)) waterDataCache.set(cacheKey, date, LAST_REPORTED_CACHE_TTL_SECONDS);
-  return date;
+  // Unlisted ids return undefined, which isn't cached.
+  return (date || await isListedStation(stationId)) ? date : undefined;
 }
 
 // The last day of a station's readings for the trend lines on river and favourites cards: hourly means over
@@ -544,11 +545,11 @@ const TREND_WINDOW_MS = 24 * HOUR_MS;
 const TREND_MIN_SPAN_MS = 20 * HOUR_MS;
 const roundTo3 = (value) => Math.round(value * 1000) / 1000;
 
-async function findTrend(stationId) {
-  const cacheKey = `trend-${stationId}`;
-  const cached = waterDataCache.get(cacheKey);
-  if (cached !== undefined) return cached;
+function findTrend(stationId) {
+  return waterDataCache.cached(`trend-${stationId}`, TREND_CACHE_TTL_SECONDS, () => loadTrend(stationId));
+}
 
+async function loadTrend(stationId) {
   // A day of five-minute readings is 288.
   const recent = await StationData.find({ station_id: stationId })
     .sort({ date_time: -1 })
@@ -590,7 +591,6 @@ async function findTrend(stationId) {
     };
     trend = { change: { water_level: change('water_level'), discharge: change('discharge') }, hourly };
   }
-  waterDataCache.set(cacheKey, trend, TREND_CACHE_TTL_SECONDS);
   return trend;
 }
 
@@ -622,20 +622,21 @@ exports.getLatestWaterDataBatch = async (req, res) => {
     if (!includeLastReported && !includeTrend) return res.json(body);
 
     const response = { readings: body, lastReported: {} };
-    if (includeLastReported) {
-      const silent = ids.filter(id => !body[id]);
-      const dates = await Promise.all(silent.map(lastReportedDate));
-      silent.forEach((id, index) => {
-        if (dates[index]) response.lastReported[id] = dates[index];
-      });
-    }
-    if (includeTrend) {
-      const reporting = ids.filter(id => body[id]);
+    const silent = includeLastReported ? ids.filter(id => !body[id]) : [];
+    const reporting = includeTrend ? ids.filter(id => body[id]) : [];
+    // Last-reported dates and trends are looked up at the same time.
+    const [dates, trends] = await Promise.all([
+      Promise.all(silent.map(lastReportedDate)),
       // Trends are extra: a station whose trend can't be worked out just goes without one.
-      const trends = await Promise.all(reporting.map(id => findTrend(id).catch(error => {
+      Promise.all(reporting.map(id => findTrend(id).catch(error => {
         console.error(`Error building the trend for ${id}:`, error);
         return null;
-      })));
+      })))
+    ]);
+    silent.forEach((id, index) => {
+      if (dates[index]) response.lastReported[id] = dates[index];
+    });
+    if (includeTrend) {
       response.trends = {};
       reporting.forEach((id, index) => {
         if (trends[index]) response.trends[id] = trends[index];
