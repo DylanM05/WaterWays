@@ -93,8 +93,12 @@ async function applyCorrections(findings) {
     for (const { station, realtime, catalogueStatus } of findings.flags) {
         updates.set(station._id, { ...updates.get(station._id), realtime, catalogueStatus });
     }
-    for (const [_id, update] of updates) {
-        await StationCoordinates.updateOne({ _id }, { $set: update });
+    // One round trip: the first sync records flags for every catalogued station, thousands of them.
+    if (updates.size) {
+        await StationCoordinates.bulkWrite(
+            [...updates].map(([_id, update]) => ({ updateOne: { filter: { _id }, update: { $set: update } } })),
+            { ordered: false }
+        );
     }
     return updates.size;
 }
