@@ -83,6 +83,20 @@ test('search answers 400 without a query and an empty list for a blank one', asy
   assert.deepEqual((await api.request('/search/search-all-rivers?query=%20%20')).body, []);
 });
 
+test('identical searches typed at once share one lookup, and repeats are served from the cache', async () => {
+  const find = StationCoordinates.find;
+  let lookups = 0;
+  StationCoordinates.find = (...args) => { lookups++; return find(...args); };
+  try {
+    const responses = await Promise.all(['hope', 'HOPE', 'Hope'].map(q => api.request(`/search/search?query=${q}`)));
+    assert.deepEqual(responses.map(response => response.body.map(station => station.station_id)), [['08MF005'], ['08MF005'], ['08MF005']]);
+    await api.request('/search/search?query=hope');
+    assert.equal(lookups, 1);
+  } finally {
+    StationCoordinates.find = find;
+  }
+});
+
 test('river lists use the same river names as search', async () => {
   const response = await api.request('/details/rivers/bc');
   assert.deepEqual(Object.keys(response.body), ['FRASER RIVER']);
@@ -212,6 +226,22 @@ test('official records are premium, like History', async () => {
   assert.equal(response.headers['cache-control'], undefined);
 });
 
+test('an empty weekly forecast keeps its error response and retries on the next request', async t => {
+  const forecast = {
+    daily: { time: ['2026-11-13'], sunrise: [], sunset: [], weather_code: [0], daylight_duration: [] },
+    daily_units: {}
+  };
+  const get = t.mock.method(require('axios'), 'get', async () => ({ data: forecast }));
+  get.mock.mockImplementationOnce(async () => ({ data: '' }));
+  const path = '/details/weather/weekly/05OC001';
+  const first = await api.request(path);
+  assert.equal(first.status, 500);
+  assert.deepEqual(first.body, { error: 'Error fetching weekly weather data' });
+  assert.deepEqual((await api.request(path)).body.rawDates, forecast.daily.time);
+  assert.deepEqual((await api.request(path)).body.rawDates, forecast.daily.time);
+  assert.equal(get.mock.callCount(), 2);
+});
+
 test('alerts for a station are public and briefly cacheable', async () => {
   const { resetAlertCache } = require('../utilities/weatherAlerts');
   resetAlertCache();
@@ -316,5 +346,42 @@ test('per-station results are cached for listed stations only, so made-up ids ca
     assert.equal(lookups, 3, 'a listed, silent station is cached after the first look');
   } finally {
     StationArchive.findOne = originalFindOne;
+  }
+});
+
+test('concurrent batch requests share each station\'s queries, and look up last-reported dates and trends together', async () => {
+  const StationArchive = require('../models/StationArchive');
+  fakeModel(StationArchive, []);
+  const now = Date.now();
+  fakeModel(StationData, Array.from({ length: 6 }, (_, index) => ({
+    station_id: '08SHARED', date_time: new Date(now - index * 5 * 60 * 1000), water_level: 2, discharge: 50
+  })));
+  // Slow queries, so requests and lookups overlap when they can.
+  const events = [];
+  const slow = (Model, method, name) => {
+    const original = Model[method];
+    Model[method] = (...args) => {
+      const station = args[0].station_id;
+      events.push(`${name} ${station} start`);
+      const query = original(...args);
+      const then = query.then;
+      query.then = (resolve, reject) => new Promise(done => setTimeout(done, 30))
+        .then(() => events.push(`${name} ${station} end`))
+        .then(() => then(resolve, reject));
+      return query;
+    };
+    return () => { Model[method] = original; };
+  };
+  const restore = [slow(StationData, 'find', 'readings'), slow(StationArchive, 'findOne', 'archive')];
+  try {
+    // 08SHARED reports; 05OC001 is listed but silent.
+    const url = '/details/latest-water-data?ids=08SHARED,05OC001&includeTrend=true&includeLastReported=true';
+    const responses = await Promise.all(Array.from({ length: 5 }, () => api.request(url)));
+    assert.ok(responses.every(response => response.body.readings['08SHARED'].water_level === 2 && response.body.trends['08SHARED']));
+    // A station without readings isn't cached, so only 08SHARED's count is fixed: one latest reading, one trend.
+    assert.equal(events.filter(event => event === 'readings 08SHARED start').length, 2);
+    assert.ok(events.lastIndexOf('readings 08SHARED start') < events.indexOf('archive 05OC001 end'), 'the trend query doesn\'t wait for the archive lookups');
+  } finally {
+    restore.forEach(undo => undo());
   }
 });

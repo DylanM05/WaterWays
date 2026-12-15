@@ -6,7 +6,9 @@ const StationData = require('../models/StationData');
 const StationArchive = require('../models/StationArchive');
 const StationCoordinates = require('../models/StationCoordinates');
 const {
+  MAX_PAGES,
   fetchRealtimeData,
+  fetchRealtimeNetwork,
   fillRecentGaps,
   normalizeRealtimeFeature,
   syncStationRealtime,
@@ -39,7 +41,7 @@ beforeEach(() => {
   stored = fakeModel(StationData);
   archive = fakeModel(StationArchive);
   // The water-data endpoint only asks the API about listed stations.
-  fakeModel(StationCoordinates, ['COVERED1', 'MISSING1', 'CACHED1', 'CLAMP1', 'TIERED1', 'GAP1'].map(station_id => ({ station_id })));
+  fakeModel(StationCoordinates, ['COVERED1', 'MISSING1', 'CACHED1', 'CLAMP1', 'TIERED1', 'GAP1', 'SHARED1', 'BUSY1', 'BUSY2', 'BUSY3', 'BUSY4', 'BUSY5'].map(station_id => ({ station_id })));
   console.error = () => {};
 });
 
@@ -69,6 +71,20 @@ test('follows pages until the API returns a short one', async () => {
   assert.deepEqual(requests.map(params => params.offset), [0, 1000, 2000]);
   assert.equal(requests[0].datetime, '2026-10-01T00:00:00.000Z/2026-10-31T00:00:00.000Z');
   assert.equal(requests[0].STATION_NUMBER, '08MF005');
+});
+
+test('stops after MAX_PAGES when the API keeps returning full pages', async () => {
+  let calls = 0;
+  // Full pages of features that don't parse, so nothing is kept and the test stays small.
+  axios.get = async (url, { params }) => {
+    if (++calls > 2 * MAX_PAGES) throw new Error('kept paging past MAX_PAGES');
+    return { data: { features: Array(params.limit).fill({}) } };
+  };
+  const start = new Date(Date.UTC(2026, 9, 1));
+  const end = new Date(Date.UTC(2026, 9, 2));
+  await assert.rejects(fetchRealtimeData('08MF005', start, end), /page limit/);
+  await assert.rejects(fetchRealtimeNetwork(start, end), /page limit/);
+  assert.equal(calls, 2 * MAX_PAGES);
 });
 
 test('storing the same readings twice does not duplicate them', async () => {
@@ -172,6 +188,37 @@ test('a repeat request within two minutes is served from the response cache', as
   await callWaterData('CACHED1', 1);
   StationData.find = findsBefore;
   assert.equal(databaseQueries, 0);
+});
+
+test('a peer gets stored readings while the first chart is filling a gap', { timeout: 3000 }, async t => {
+  stored.push({ station_id: 'SHARED1', date_time: new Date(), water_level: 1, discharge: 10 });
+  const find = t.mock.method(StationData, 'find');
+  const upstream = Promise.withResolvers();
+  const get = t.mock.method(axios, 'get', () => upstream.promise);
+  const first = callWaterData('SHARED1', 1);
+  const peer = await callWaterData('SHARED1', 1);
+  assert.equal(peer.body.length, 1);
+  assert.equal(find.mock.callCount(), 1);
+  assert.equal(get.mock.callCount(), 1);
+  assert.ok(get.mock.calls[0].arguments[1].signal instanceof AbortSignal);
+  upstream.resolve({ data: { features: [feature({ STATION_NUMBER: 'SHARED1', DATETIME: new Date(Date.now() - HOUR).toISOString() })] } });
+  const refreshed = await first;
+  assert.equal(refreshed.body.length, 2);
+  assert.deepEqual(await callWaterData('SHARED1', 1), refreshed);
+});
+
+test('a fifth chart serves stored data while four backfills are busy', { timeout: 3000 }, async t => {
+  const upstream = Promise.withResolvers();
+  const get = t.mock.method(axios, 'get', () => upstream.promise);
+  const charts = ['BUSY1', 'BUSY2', 'BUSY3', 'BUSY4'].map(id => callWaterData(id, 1));
+  await new Promise(resolve => setImmediate(resolve));
+  try {
+    assert.deepEqual(await callWaterData('BUSY5', 1), { status: 200, body: [] });
+    assert.equal(get.mock.callCount(), 4);
+  } finally {
+    upstream.resolve({ data: { features: [] } });
+    await Promise.all(charts);
+  }
 });
 
 test('the requested range is clamped to 1–30 days', async () => {
