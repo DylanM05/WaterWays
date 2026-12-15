@@ -4,6 +4,9 @@ const { splitStationName } = require('../utilities/riverNames');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
 const { cleanReadings, plausibleDischarge, plausibleLevel } = require('../utilities/waterQuality');
 const { boundedCache } = require('../utilities/boundedCache');
+const { encodeJson, sendEncoded } = require('../utilities/responseCache');
+const express = require('express');
+const { serve } = require('./helpers');
 
 test('splits station names into the waterbody and the station\'s place on it', () => {
   const cases = {
@@ -131,6 +134,59 @@ test('a bounded cache keeps its entries under maxKeys and its strings under maxB
   bySize.set('c', 'x'.repeat(10));
   bySize.del('c');
   assert.equal(bySize.set('d', 'x'.repeat(10)), true, 'deleting gives the space back');
+  bySize.flushAll();
+  assert.equal(bySize.set('unicode', 'é'.repeat(6)), false, 'UTF-8 strings count by byte');
+  assert.equal(bySize.set('e1', encodeJson({ a: 1 })), true, 'a 7-byte encoded entry fits');
+  assert.equal(bySize.set('e2', encodeJson({ b: 2 })), false, 'encoded entries count their bytes');
   bySize.close();
   byCount.close();
+});
+
+test('cached() runs one load for concurrent callers and does not store failures', async () => {
+  const cache = boundedCache({ maxKeys: 10, stdTTL: 60, useClones: false });
+  let loads = 0;
+  let fail = true;
+  const load = async () => {
+    loads++;
+    await new Promise(resolve => setImmediate(resolve));
+    if (fail) throw new Error('boom');
+    return encodeJson({ ok: true });
+  };
+  try {
+    const failed = await Promise.allSettled([cache.cached('k', 60, load), cache.cached('k', 60, load)]);
+    assert.deepEqual(failed.map(r => r.status), ['rejected', 'rejected']);
+    assert.equal(loads, 1);
+    assert.equal(await cache.cached('k', 60, () => undefined), undefined);
+    assert.equal(cache.has('k'), false);
+    fail = false;
+    const [a, b] = await Promise.all([cache.cached('k', 60, load), cache.cached('k', 60, load)]);
+    assert.equal(a, b);
+    assert.equal(await cache.cached('k', 60, load), a, 'a hit returns the stored entry');
+    assert.equal(loads, 2);
+  } finally {
+    cache.close();
+  }
+});
+
+test('sendEncoded serves br, gzip, plain JSON and 304 from one encoded entry', async () => {
+  const entry = encodeJson({ points: Array.from({ length: 200 }, (_, i) => ({ i, level: i / 10 })) });
+  const app = express();
+  app.get('/x', (req, res) => sendEncoded(req, res, entry));
+  const api = await serve(app);
+  try {
+    const br = await api.request('/x', { headers: { 'Accept-Encoding': 'br, gzip' } });
+    assert.equal(br.headers['content-encoding'], 'br');
+    assert.equal(br.body.points.length, 200);
+    const gz = await api.request('/x', { headers: { 'Accept-Encoding': 'gzip' } });
+    assert.equal(gz.headers['content-encoding'], 'gzip');
+    assert.deepEqual(gz.body, br.body);
+    const plain = await api.request('/x', { headers: { 'Accept-Encoding': 'identity' } });
+    assert.equal(plain.headers['content-encoding'], undefined);
+    assert.deepEqual(plain.body, br.body);
+    assert.ok(Buffer.isBuffer(entry.br) && Buffer.isBuffer(entry.gzip), 'compressed bodies are kept on the entry');
+    const again = await api.request('/x', { headers: { 'If-None-Match': br.headers.etag } });
+    assert.equal(again.status, 304);
+  } finally {
+    await api.close();
+  }
 });

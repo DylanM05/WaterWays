@@ -71,3 +71,13 @@ test('keeps the last list if a refresh fails, and fails only when it has none', 
   const stale = await activeAlertFeatures(Date.now() + 10 * 60 * 1000);
   assert.equal(stale.length, 1);
 });
+
+test('stops paging if the API never returns a short page', async () => {
+  const fullPage = new Array(10000).fill(alert('rainfall warning', 'warning', around));
+  axios.get = async () => {
+    if (++requests > 100) throw new Error('runaway paging');
+    return { data: { features: fullPage } };
+  };
+  await assert.rejects(activeAlertFeatures(NOW), /full pages/);
+  assert.equal(requests, 10);
+});

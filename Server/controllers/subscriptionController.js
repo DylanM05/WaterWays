@@ -158,10 +158,14 @@ exports.createAnnualCheckoutSession = checkoutSession('STRIPE_ANUAL_PRICE_ID');
 exports.checkSubscriptionStatus = async (req, res) => {
   try {
     const { userId } = req;
-    
-    // Check for lifetime premium access first
-    const lifetimePremium = await LifetimePremium.findOne({ userId });
-    
+
+    // The three lookups run in parallel; lifetime premium still takes precedence.
+    const [lifetimePremium, appleSubscription, customerMap] = await Promise.all([
+      LifetimePremium.findOne({ userId }),
+      AppleSubscription.findOne(AppleSubscription.activeFilter(userId)).sort({ expiresAt: -1 }),
+      CustomerMap.findOne({ userId })
+    ]);
+
     if (lifetimePremium) {
       return res.json({
         subscribed: true,
@@ -169,9 +173,6 @@ exports.checkSubscriptionStatus = async (req, res) => {
         source: 'lifetime',
       });
     }
-
-    const appleSubscription = await AppleSubscription.findOne(AppleSubscription.activeFilter(userId))
-      .sort({ expiresAt: -1 });
 
     if (appleSubscription) {
       const productId = appleSubscription.productId.toLowerCase();
@@ -184,10 +185,7 @@ exports.checkSubscriptionStatus = async (req, res) => {
         cancelAtPeriodEnd: appleSubscription.autoRenewEnabled === false
       });
     }
-    
-    // Find customer mapping
-    const customerMap = await CustomerMap.findOne({ userId });
-    
+
     // If no customer mapping exists or there's no Stripe customer ID, return free plan immediately
     if (!customerMap || !customerMap.stripeCustomerId) {
       return res.json({
@@ -380,6 +378,7 @@ exports.syncStripeDataToDB = async (customerId) => {
       customerMap.subscriptionStatus = "none";
       customerMap.subscriptionId = null;
       customerMap.currentPeriodEnd = null;
+      customerMap.cancelAtPeriodEnd = false;
       customerMap.plan = "free";
       await customerMap.save();
       return customerMap;
