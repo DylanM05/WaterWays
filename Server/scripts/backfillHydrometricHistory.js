@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const StationCoordinates = require('../models/StationCoordinates');
 const StationArchive = require('../models/StationArchive');
 const { logMongoTarget } = require('../utilities/mongoTarget');
+const { runPool } = require('../utilities/runPool');
 
 const COLLECTION_URL = 'https://api.weather.gc.ca/collections/hydrometric-monthly-mean/items';
 const PAGE_SIZE = 1000;
@@ -88,11 +89,9 @@ async function main() {
     const stationIds = target === '--all'
         ? [...new Set((await StationCoordinates.find({ station_id: { $exists: true, $ne: '' } }).select('station_id').lean()).map(station => station.station_id))]
         : [target];
-    const { default: pLimit } = await import('p-limit');
-    const limit = pLimit(2);
     let imported = 0;
 
-    await Promise.all(stationIds.map(stationId => limit(async () => {
+    await runPool(stationIds, 2, async stationId => {
         try {
             const count = await importStationMonthlyMeans(stationId, cutoff);
             imported += count;
@@ -100,7 +99,7 @@ async function main() {
         } catch (error) {
             console.error(`Historical backfill failed for ${stationId}: ${error.message}`);
         }
-    })));
+    });
 
     console.log(`Historical monthly backfill finished: ${imported} records across ${stationIds.length} station(s).`);
     await mongoose.disconnect();

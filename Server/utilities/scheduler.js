@@ -4,6 +4,7 @@ const StationData = require('../models/StationData');
 const StationArchive = require('../models/StationArchive');
 const { fetchRealtimeNetwork, upsertRealtimeData } = require('./hydrometricData');
 const { dailyFromHourly, hourlyFromReadings } = require('./rollups');
+const { runPool } = require('./runPool');
 const { cleanReadings } = require('./waterQuality');
 const logger = require('./logger');
 
@@ -22,12 +23,6 @@ let archiveRunActive = false;
 
 function utcDayStart(date) {
     return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-async function processInBatches(items, concurrency, task) {
-    const { default: pLimit } = await import('p-limit');
-    const limit = pLimit(concurrency);
-    await Promise.all(items.map(item => limit(() => task(item))));
 }
 
 async function runRealtimeSync() {
@@ -135,7 +130,7 @@ async function rollupRawToHourly(rawCutoff) {
     const stationIds = await StationData.distinct('station_id');
     let stations = 0;
     let written = 0;
-    await processInBatches(stationIds, ROLLUP_CONCURRENCY, async stationId => {
+    await runPool(stationIds, ROLLUP_CONCURRENCY, async stationId => {
         const readings = await StationData.find({ station_id: stationId, ...olderThanCutoff })
             .sort({ date_time: 1 })
             .select('-_id date_time water_level discharge')
@@ -157,7 +152,7 @@ async function rollupHourlyToDaily(hourlyCutoff) {
     const stationIds = await StationArchive.distinct('station_id');
     let stations = 0;
     let written = 0;
-    await processInBatches(stationIds, ROLLUP_CONCURRENCY, async stationId => {
+    await runPool(stationIds, ROLLUP_CONCURRENCY, async stationId => {
         const hours = await StationArchive.find({ station_id: stationId, ...olderThanCutoff })
             .sort({ date_time: 1 })
             .lean();
@@ -174,7 +169,7 @@ async function rollupHourlyToDaily(hourlyCutoff) {
 async function rollupDailyToMonthly(monthCutoff) {
     const olderThanCutoff = { period: 'daily', date_time: { $lt: monthCutoff } };
     const stationIds = await StationArchive.distinct('station_id');
-    await processInBatches(stationIds, ROLLUP_CONCURRENCY, async stationId => {
+    await runPool(stationIds, ROLLUP_CONCURRENCY, async stationId => {
         await rollupStationDailyToMonthly(stationId, olderThanCutoff);
     });
 }
