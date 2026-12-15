@@ -9,12 +9,14 @@ const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFor
 const { HOUR_MS, readingsWithHourly } = require('../utilities/rollups');
 const { activeAlertFeatures, alertsAt } = require('../utilities/weatherAlerts');
 const { boundedCache } = require('../utilities/boundedCache');
+const { encodeJson, sendEncoded } = require('../utilities/responseCache');
 const { PROVINCES, normalizeStationId } = require('../utilities/stationIds');
 require('dotenv').config();
 // River lists, and latest readings, trends and last-reported dates for ~2,200 stations.
 const waterDataCache = boundedCache({ stdTTL: 900, maxKeys: 20000 }); // 15 minutes cache TTL
 // Chart series are large (up to a few hundred KB for 30 days), so they're also capped at 64 MB in all.
-const waterSeriesCache = boundedCache({ stdTTL: 900, maxKeys: 2500, maxBytes: 64 * 1024 * 1024 });
+// Entries are encoded responses (see responseCache), stored by reference so their compressed bodies are kept.
+const waterSeriesCache = boundedCache({ stdTTL: 900, maxKeys: 2500, maxBytes: 64 * 1024 * 1024, useClones: false });
 
 // Listed station numbers, read from the catalogue when first needed and again every 30 minutes. Results
 // for other well-formed ids aren't cached, so made-up ids can't fill the caches.
@@ -658,21 +660,36 @@ const API_FALLBACK_COOLDOWN_SECONDS = 6 * 60 * 60;
 // Only listed stations are fetched, so this holds at most one entry per station.
 const apiFallbackAttempts = boundedCache({ stdTTL: API_FALLBACK_COOLDOWN_SECONDS, maxKeys: 5000 });
 
+// At most this many charts fill gaps from the API at once, each given 12 seconds; the rest serve what's stored.
+const MAX_ACTIVE_BACKFILLS = 4;
+const BACKFILL_TIMEOUT_MS = 12000;
+let activeBackfills = 0;
+
+function encodeChart(stationId, records) {
+  return encodeJson(cleanReadings(records).map(record => ({
+    date_time: record.date_time.toISOString().slice(0, 19).replace('T', ' '),
+    water_level: record.water_level ?? null,
+    discharge: record.discharge ?? null,
+    station_id: stationId,
+    // Hourly figures (older than a week) also send the hour's range.
+    ...('water_level_min' in record && {
+      water_level_min: record.water_level_min,
+      water_level_max: record.water_level_max,
+      discharge_min: record.discharge_min,
+      discharge_max: record.discharge_max
+    })
+  })));
+}
+
 exports.getWaterData = async (req, res) => {
   const stationId = req.params.id;
   const parsedDays = Number.parseInt(req.params.days, 10);
   const days = Number.isFinite(parsedDays) ? Math.min(Math.max(1, parsedDays), 30) : 1;
   const cacheKey = `water-data-${stationId}-${days}`;
 
-  const cachedBody = waterSeriesCache.get(cacheKey);
-  if (cachedBody) {
-    // Cached JSON text, explicitly served as JSON; Helmet also sets nosniff.
-    res.type('application/json');
-    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
-    return res.send(cachedBody);
-  }
-
-  try {
+  // Only the caller loading the chart waits for the backfill. Peers can use the stored readings immediately.
+  let gap;
+  const load = async () => {
     const endDate = new Date();
     const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
     // Five-minute readings are kept for a week; older parts of the range come from hourly figures.
@@ -693,21 +710,31 @@ exports.getWaterData = async (req, res) => {
         .sort({ date_time: 1 })
         .lean()
     ]);
-    let records = readingsWithHourly(readings, hours);
+    const records = readingsWithHourly(readings, hours);
 
     const firstStored = records[0]?.date_time;
     const missingHistory = !firstStored || firstStored - startDate > COVERAGE_TOLERANCE_MS;
     // Only for listed stations, so unknown IDs never reach Environment Canada or get readings stored.
     const listed = await isListedStation(stationId);
-    if (missingHistory && listed && !apiFallbackAttempts.has(stationId)) {
+    if (missingHistory && listed) {
+      gap = { records, startDate, gapEnd: firstStored || endDate };
+    }
+    return listed || records.length ? encodeChart(stationId, records) : undefined;
+  };
+
+  try {
+    let entry = await waterSeriesCache.cached(cacheKey, WATER_DATA_CACHE_TTL_SECONDS, load);
+    if (gap && activeBackfills < MAX_ACTIVE_BACKFILLS && !apiFallbackAttempts.has(stationId)) {
+      const { records, startDate, gapEnd } = gap;
       apiFallbackAttempts.set(stationId, true);
+      activeBackfills++;
       try {
         // Only the stretch before the earliest stored reading; what's stored (including hourly figures) is kept.
-        const gapEnd = firstStored || endDate;
-        const fetched = (await fetchRealtimeData(stationId, startDate, gapEnd))
+        const fetched = (await fetchRealtimeData(stationId, startDate, gapEnd, AbortSignal.timeout(BACKFILL_TIMEOUT_MS)))
           .filter(reading => reading.date_time < gapEnd);
         if (fetched.length) {
-          records = [...fetched, ...records];
+          entry = encodeChart(stationId, [...fetched, ...records]);
+          waterSeriesCache.set(cacheKey, entry, WATER_DATA_CACHE_TTL_SECONDS);
           // Stored like any reading; the nightly roll-up turns ones older than a week into hourly figures.
           upsertRealtimeData(fetched).catch(error => {
             console.error(`Failed to store fallback water data for ${stationId}:`, error);
@@ -715,28 +742,11 @@ exports.getWaterData = async (req, res) => {
         }
       } catch (error) {
         console.error(`Water data API fallback failed for ${stationId}:`, error.message);
+      } finally {
+        activeBackfills--;
       }
     }
-
-    const body = JSON.stringify(cleanReadings(records).map(record => ({
-      date_time: record.date_time.toISOString().slice(0, 19).replace('T', ' '),
-      water_level: record.water_level ?? null,
-      discharge: record.discharge ?? null,
-      station_id: stationId,
-      // Hourly figures (older than a week) also send the hour's range.
-      ...('water_level_min' in record && {
-        water_level_min: record.water_level_min,
-        water_level_max: record.water_level_max,
-        discharge_min: record.discharge_min,
-        discharge_max: record.discharge_max
-      })
-    })));
-    if (listed || records.length) waterSeriesCache.set(cacheKey, body, WATER_DATA_CACHE_TTL_SECONDS);
-
-    // Cached JSON text, explicitly served as JSON; Helmet also sets nosniff.
-    res.type('application/json');
-    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
-    return res.send(body);
+    return entry ? await sendEncoded(req, res, entry) : res.json([]);
   } catch (error) {
     console.error('Error fetching water data:', error);
     res.status(500).json({ error: 'Failed to fetch water data' });

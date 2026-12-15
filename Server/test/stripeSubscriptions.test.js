@@ -164,9 +164,11 @@ test('users without a Stripe customer are on the free plan', async () => {
 });
 
 test('a customer with no subscriptions at all is set to free', async () => {
+  customers[0].cancelAtPeriodEnd = true;
   const updated = await controller.syncStripeDataToDB('cus_1');
   assert.equal(updated.subscriptionStatus, 'none');
   assert.equal(updated.plan, 'free');
+  assert.equal(updated.cancelAtPeriodEnd, false);
 });
 
 test('a subscription-deleted webhook updates the membership straight away', async () => {
