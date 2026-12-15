@@ -19,10 +19,11 @@ const now = Date.now();
 const feature = (station, minutesAgo) => ({
   properties: { STATION_NUMBER: station, DATETIME: new Date(now - minutesAgo * 60 * 1000).toISOString(), LEVEL: 2.5, DISCHARGE: 40 }
 });
-// 10,005 readings: two listed stations and one the apps don't list, enough for two pages of 10,000.
+// Keep two pages and two write batches. Repeat each station's six hours of five-minute readings
+// so the fake store exercises duplicate upserts without scanning thousands of distinct documents.
 const network = [
-  ...Array.from({ length: 5000 }, (_, index) => feature('08MF005', index % 72 * 5 + index / 1e6)),
-  ...Array.from({ length: 5000 }, (_, index) => feature('05BH004', index % 72 * 5 + index / 1e6)),
+  ...Array.from({ length: 5000 }, (_, index) => feature('08MF005', index % 72 * 5)),
+  ...Array.from({ length: 5000 }, (_, index) => feature('05BH004', index % 72 * 5)),
   ...Array.from({ length: 5 }, (_, index) => feature('99ZZ999', index * 5))
 ];
 
@@ -37,13 +38,17 @@ beforeEach(() => {
   };
 });
 
-test('fetches the whole network in a few pages and stores only listed stations', async () => {
+test('fetches the whole network in a few pages and stores only listed stations', async t => {
+  const write = t.mock.method(StationData, 'bulkWrite');
   const result = await runRealtimeSync();
   assert.deepEqual(requests.map(params => params.offset), [0, 10000]);
   assert.equal(requests[0].STATION_NUMBER, undefined, 'not one request per station');
   assert.equal(requests[0].skipGeometry, true);
   assert.equal(result.stations, 2);
   assert.equal(result.readings, 10000);
+  assert.equal(result.inserted, 144);
+  assert.deepEqual(write.mock.calls.map(call => call.arguments[0].length), [5000, 5000]);
+  assert.equal(stored.length, 144);
   assert.ok(stored.every(reading => reading.station_id !== '99ZZ999'));
   const [from, to] = requests[0].datetime.split('/').map(value => Date.parse(value));
   assert.equal(Math.round((to - from) / 3600e3), 6, 'six-hour lookback, so late readings are caught');
