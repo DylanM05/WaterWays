@@ -6,20 +6,23 @@ const axios = require('axios');
 const ALERTS_URL = 'https://api.weather.gc.ca/collections/weather-alerts/items';
 const CACHE_MS = 5 * 60 * 1000;
 const PAGE_SIZE = 10000;
+const MAX_PAGES = 10; // the national list is well under one page; more than this means the API is misbehaving
 const SEVERITY = { warning: 0, watch: 1, advisory: 2, statement: 3 };
+const ringBoxes = new WeakMap(); // ring -> [minLon, minLat, maxLon, maxLat], kept while the cached list holds the ring
 
 let cache = { fetchedAt: 0, features: null };
 let pending = null;
 
 async function fetchAlertFeatures() {
   const features = [];
-  for (let offset = 0; ;) {
+  for (let offset = 0, pages = 0; pages < MAX_PAGES; pages++) {
     const response = await axios.get(ALERTS_URL, { params: { f: 'json', limit: PAGE_SIZE, offset }, timeout: 30000 });
     const page = response.data?.features || [];
     features.push(...page);
     if (page.length < PAGE_SIZE) return features;
     offset += page.length;
   }
+  throw new Error(`Weather alerts API returned ${MAX_PAGES} full pages without finishing`);
 }
 
 /** The current national alert list; if a refresh fails, the last list is used rather than none. */
@@ -43,8 +46,26 @@ async function activeAlertFeatures(now = Date.now()) {
   return pending;
 }
 
+function ringBox(ring) {
+  let box = ringBoxes.get(ring);
+  if (!box) {
+    box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of ring) {
+      if (x < box[0]) box[0] = x;
+      if (y < box[1]) box[1] = y;
+      if (x > box[2]) box[2] = x;
+      if (y > box[3]) box[3] = y;
+    }
+    ringBoxes.set(ring, box);
+  }
+  return box;
+}
+
 // Ray casting: is the point inside this ring of [longitude, latitude] pairs?
+// Most alert areas are nowhere near the station, so a bounding-box check rejects them before walking every vertex.
 function insideRing(longitude, latitude, ring) {
+  const [west, south, east, north] = ringBox(ring);
+  if (longitude < west || longitude > east || latitude < south || latitude > north) return false;
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [x1, y1] = ring[i];
@@ -70,11 +91,11 @@ function containsPoint(geometry, longitude, latitude) {
 function alertsAt(features, longitude, latitude, now = Date.now()) {
   const alerts = new Map();
   for (const { properties = {}, geometry } of features) {
+    if (!containsPoint(geometry, longitude, latitude)) continue;
     const expires = Date.parse(properties.expiration_datetime);
     const status = String(properties.status_en || '').toLowerCase();
     if (Number.isFinite(expires) && expires <= now) continue;
     if (status.includes('end') || status.includes('cancel')) continue;
-    if (!containsPoint(geometry, longitude, latitude)) continue;
 
     const key = `${properties.alert_code}|${properties.alert_name_en}|${properties.publication_datetime}`;
     if (alerts.has(key)) continue;
