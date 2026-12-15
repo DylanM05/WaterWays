@@ -6,7 +6,9 @@ const StationData = require('../models/StationData');
 const StationArchive = require('../models/StationArchive');
 const StationCoordinates = require('../models/StationCoordinates');
 const {
+  MAX_PAGES,
   fetchRealtimeData,
+  fetchRealtimeNetwork,
   fillRecentGaps,
   normalizeRealtimeFeature,
   syncStationRealtime,
@@ -69,6 +71,20 @@ test('follows pages until the API returns a short one', async () => {
   assert.deepEqual(requests.map(params => params.offset), [0, 1000, 2000]);
   assert.equal(requests[0].datetime, '2026-10-01T00:00:00.000Z/2026-10-31T00:00:00.000Z');
   assert.equal(requests[0].STATION_NUMBER, '08MF005');
+});
+
+test('stops after MAX_PAGES when the API keeps returning full pages', async () => {
+  let calls = 0;
+  // Full pages of features that don't parse, so nothing is kept and the test stays small.
+  axios.get = async (url, { params }) => {
+    if (++calls > 2 * MAX_PAGES) throw new Error('kept paging past MAX_PAGES');
+    return { data: { features: Array(params.limit).fill({}) } };
+  };
+  const start = new Date(Date.UTC(2026, 9, 1));
+  const end = new Date(Date.UTC(2026, 9, 2));
+  await assert.rejects(fetchRealtimeData('08MF005', start, end), /page limit/);
+  await assert.rejects(fetchRealtimeNetwork(start, end), /page limit/);
+  assert.equal(calls, 2 * MAX_PAGES);
 });
 
 test('storing the same readings twice does not duplicate them', async () => {

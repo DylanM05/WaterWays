@@ -5,6 +5,8 @@ const { plausibleDischarge, plausibleLevel } = require('./waterQuality');
 const API_URL = 'https://api.weather.gc.ca/collections/hydrometric-realtime/items';
 const PAGE_SIZE = 1000;
 const NETWORK_PAGE_SIZE = 10000;
+// A cap on pages per fetch, so an API that keeps returning full pages can't keep a fetch going forever.
+const MAX_PAGES = 200;
 // Only the fields that are stored; without geometry and the rest, responses are about a third the size.
 const FIELDS = { properties: 'STATION_NUMBER,DATETIME,LEVEL,DISCHARGE', skipGeometry: true };
 
@@ -30,7 +32,7 @@ async function fetchRealtimeData(stationId, startDate, endDate, signal) {
     const records = [];
     let offset = 0;
 
-    while (true) {
+    for (let page = 0; page < MAX_PAGES; page++) {
         const response = await axios.get(API_URL, {
             params: {
                 STATION_NUMBER: stationId,
@@ -47,11 +49,11 @@ async function fetchRealtimeData(stationId, startDate, endDate, signal) {
         const features = response.data?.features || [];
         records.push(...features.map(normalizeRealtimeFeature).filter(Boolean));
 
-        if (features.length < PAGE_SIZE) break;
+        if (features.length < PAGE_SIZE) return records;
         offset += features.length;
     }
 
-    return records;
+    throw new Error('Realtime API exceeded its page limit');
 }
 
 /**
@@ -62,7 +64,7 @@ async function fetchRealtimeNetwork(startDate, endDate) {
     const records = [];
     let offset = 0;
 
-    while (true) {
+    for (let page = 0; page < MAX_PAGES; page++) {
         const response = await axios.get(API_URL, {
             params: {
                 datetime: `${startDate.toISOString()}/${endDate.toISOString()}`,
@@ -76,11 +78,11 @@ async function fetchRealtimeNetwork(startDate, endDate) {
         const features = response.data?.features || [];
         records.push(...features.map(normalizeRealtimeFeature).filter(Boolean));
 
-        if (features.length < NETWORK_PAGE_SIZE) break;
+        if (features.length < NETWORK_PAGE_SIZE) return records;
         offset += features.length;
     }
 
-    return records;
+    throw new Error('Realtime API exceeded its page limit');
 }
 
 async function upsertRealtimeData(records) {
@@ -150,6 +152,7 @@ async function fillRecentGaps(stationId, lookbackHours = 30 * 24, endDate = new 
 }
 
 module.exports = {
+    MAX_PAGES,
     fetchRealtimeData,
     fetchRealtimeNetwork,
     fillRecentGaps,

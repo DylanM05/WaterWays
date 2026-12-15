@@ -55,9 +55,11 @@ exports.redeemInviteLink = async (req, res) => {
       return res.status(400).json({ error: 'You already have lifetime premium access' });
     }
 
-    // Claim the code in one step, so two redemptions of the same code can't both succeed.
+    // Claim the code in one step, so two redemptions of the same code can't both succeed. The age check
+    // rejects expired codes the TTL monitor hasn't deleted yet.
+    const cutoff = new Date(Date.now() - InviteLink.INVITE_LIFETIME_SECONDS * 1000);
     const inviteLink = await InviteLink.findOneAndUpdate(
-      { code, isRedeemed: false },
+      { code, isRedeemed: false, createdAt: { $gt: cutoff } },
       { $set: { isRedeemed: true, redeemedBy: userId } },
       { new: true }
     );
@@ -73,7 +75,7 @@ exports.redeemInviteLink = async (req, res) => {
       });
     } catch (error) {
       // Release the code so it isn't used up by a failed grant.
-      await InviteLink.updateOne({ code }, { $set: { isRedeemed: false, redeemedBy: null } });
+      await InviteLink.updateOne({ code, redeemedBy: userId }, { $set: { isRedeemed: false, redeemedBy: null } });
       throw error;
     }
     

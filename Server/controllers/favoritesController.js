@@ -221,7 +221,7 @@ exports.checkFavorite = async (req, res) => {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const favorite = await Favorite.findOne({ userId, stationId: { $in: savedStationIds(stationId) } });
+    const favorite = await Favorite.exists({ userId, stationId: { $in: savedStationIds(stationId) } });
     
     res.json({ isFavorite: !!favorite });
   } catch (error) {

@@ -134,6 +134,41 @@ test('the History tab builds days 8–30 from hourly figures', async () => {
   assert.equal(body.points[0].high, 4);
 });
 
+const history = query => new Promise(resolve => {
+  const { getWaterHistory } = require('../controllers/historyController');
+  const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { resolve({ status: this.statusCode, body }); } };
+  getWaterHistory({ params: { id: '08MF005' }, query }, res);
+});
+
+test('history rejects calendar days that don\'t exist instead of rolling them over', async () => {
+  assert.equal((await history({ from: '2026-02-01', to: '2026-02-31' })).status, 400);
+  assert.equal((await history({ from: '2025-02-29', to: '2025-03-01' })).status, 400);
+  assert.equal((await history({ from: '2024-02-29', to: '2024-03-01' })).status, 200);
+});
+
+test('monthly history queries the monthly archive alongside the days, not after them', async () => {
+  const find = StationArchive.find;
+  const periods = [];
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  StationArchive.find = filter => {
+    periods.push(filter.period);
+    const query = find(filter);
+    const then = query.then;
+    query.then = (resolve, reject) => held.then(() => then(resolve, reject));
+    return query;
+  };
+  try {
+    const pending = history({ interval: 'month', from: '2025-01-01', to: '2025-12-31' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(periods.sort(), ['daily', 'hourly', 'monthly']);
+    release();
+    assert.equal((await pending).status, 200);
+  } finally {
+    StationArchive.find = find;
+  }
+});
+
 test('every roll-up query starts with a station, so no date-only index is needed', async () => {
   raw.push(...dayOfReadings(START), ...dayOfReadings(START, '05BH004'));
   archive.push({ station_id: '08MF005', period: 'daily', date_time: new Date(START - 400 * DAY), water_level: 1 });

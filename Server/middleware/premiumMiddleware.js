@@ -14,11 +14,13 @@ function hasActiveStripeMembership(customerMap) {
 // Reads stored entitlements only. Stripe state in CustomerMap is kept current by webhooks and
 // /sub/status, so this avoids a Stripe API call on every premium request.
 async function hasPremiumAccess(userId) {
-  if (await LifetimePremium.exists({ userId })) return true;
+  const [lifetime, apple, customerMap] = await Promise.all([
+    LifetimePremium.exists({ userId }),
+    AppleSubscription.exists(AppleSubscription.activeFilter(userId)),
+    CustomerMap.findOne({ userId }).select('subscriptionStatus currentPeriodEnd').lean()
+  ]);
 
-  if (await AppleSubscription.exists(AppleSubscription.activeFilter(userId))) return true;
-
-  return hasActiveStripeMembership(await CustomerMap.findOne({ userId }).lean());
+  return Boolean(lifetime || apple || hasActiveStripeMembership(customerMap));
 }
 
 // Use after requireAuth.

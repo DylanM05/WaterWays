@@ -83,6 +83,20 @@ test('search answers 400 without a query and an empty list for a blank one', asy
   assert.deepEqual((await api.request('/search/search-all-rivers?query=%20%20')).body, []);
 });
 
+test('identical searches typed at once share one lookup, and repeats are served from the cache', async () => {
+  const find = StationCoordinates.find;
+  let lookups = 0;
+  StationCoordinates.find = (...args) => { lookups++; return find(...args); };
+  try {
+    const responses = await Promise.all(['hope', 'HOPE', 'Hope'].map(q => api.request(`/search/search?query=${q}`)));
+    assert.deepEqual(responses.map(response => response.body.map(station => station.station_id)), [['08MF005'], ['08MF005'], ['08MF005']]);
+    await api.request('/search/search?query=hope');
+    assert.equal(lookups, 1);
+  } finally {
+    StationCoordinates.find = find;
+  }
+});
+
 test('river lists use the same river names as search', async () => {
   const response = await api.request('/details/rivers/bc');
   assert.deepEqual(Object.keys(response.body), ['FRASER RIVER']);
