@@ -8,6 +8,7 @@ const StationArchive = require('../models/StationArchive');
 const { cleanReadings } = require('../utilities/waterQuality');
 const { dailyFromHourly, hourlyFromReadings } = require('../utilities/rollups');
 const { logMongoTarget } = require('../utilities/mongoTarget');
+const { runPool } = require('../utilities/runPool');
 
 // The historical archive (HYDAT) lags by over a year and the real-time API keeps only 30 days, so
 // the months in between were missing from History. Water Office serves five-minute data (provisional,
@@ -159,13 +160,11 @@ async function main() {
             .map(station => station.station_id))]
         : [target.toUpperCase()];
 
-    const { default: pLimit } = await import('p-limit');
-    const limit = pLimit(settings.concurrency);
     let finished = 0;
     let totalWritten = 0;
     let failures = 0;
 
-    await Promise.all(stationIds.map(stationId => limit(async () => {
+    await runPool(stationIds, settings.concurrency, async stationId => {
         try {
             const { days, written } = await backfillStation(stationId, dryRun);
             totalWritten += written;
@@ -174,7 +173,7 @@ async function main() {
             failures++;
             console.error(`[${++finished}/${stationIds.length}] ${stationId} failed: ${error.message}`);
         }
-    })));
+    });
 
     console.log(dryRun
         ? `Dry run finished; nothing was written. ${failures} station(s) failed.`

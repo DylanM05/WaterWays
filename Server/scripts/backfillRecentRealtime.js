@@ -5,6 +5,7 @@ const StationCoordinates = require('../models/StationCoordinates');
 const StationData = require('../models/StationData');
 const { fillRecentGaps, syncStationRealtime } = require('../utilities/hydrometricData');
 const { logMongoTarget } = require('../utilities/mongoTarget');
+const { runPool } = require('../utilities/runPool');
 
 // The API keeps 30 days; readings older than a week are rolled into hourly figures each night.
 const DEFAULT_HOURS = 7 * 24;
@@ -45,8 +46,6 @@ async function main() {
             .lean()).map(station => station.station_id))]
         : [target];
     const endDate = new Date();
-    const { default: pLimit } = await import('p-limit');
-    const limit = pLimit(STATION_CONCURRENCY);
     let complete = 0;
     let withGaps = 0;
     let missingHours = 0;
@@ -56,7 +55,7 @@ async function main() {
     let failures = 0;
 
     try {
-        await Promise.all(stationIds.map(stationId => limit(async () => {
+        await runPool(stationIds, STATION_CONCURRENCY, async stationId => {
             try {
                 if (full) {
                     const result = await syncStationRealtime(stationId, lookbackHours, endDate);
@@ -85,7 +84,7 @@ async function main() {
                 failures += 1;
                 console.error(`${stationId}: backfill failed: ${error.message}`);
             }
-        })));
+        });
 
         if (full) {
             console.log(`Full backfill complete for ${stationIds.length} station(s): ${fetched} fetched, ${inserted} inserted, ${modified} modified, ${failures} failed.`);
