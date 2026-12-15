@@ -1,6 +1,7 @@
 // The Stripe webhook route: signature checks, the body size cap, and when Stripe is asked to retry.
 // Uses Stripe's real signature code with a local secret; the events used never reach Stripe or MongoDB.
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const WEBHOOK_SECRET = `whsec_${crypto.randomBytes(24).toString('hex')}`;
 process.env.STRIPE_WEBHOOK_SECRET = WEBHOOK_SECRET;
@@ -100,4 +101,13 @@ test('a body over 1 MB is rejected with 413 before the signature is checked', as
   const response = await deliver({ id: 'evt_5', type: 'customer.created', data: { object: { padding: 'x'.repeat(1024 * 1024) } } });
   assert.equal(response.status, 413);
   assert.deepEqual(response.body, { error: 'Payload Too Large' });
+});
+
+test('a gzipped body is rejected with 415 instead of being inflated', async () => {
+  const response = await api.request('/subscription/webhook', {
+    method: 'POST',
+    headers: { 'Content-Encoding': 'gzip' },
+    body: zlib.gzipSync(JSON.stringify({ id: 'evt_6', type: 'customer.created' }))
+  });
+  assert.equal(response.status, 415);
 });
