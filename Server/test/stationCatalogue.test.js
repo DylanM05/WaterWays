@@ -54,8 +54,13 @@ test('a few metres of difference is not reported as a move', () => {
 
 test('applying corrects names and coordinates without adding or removing stations', async () => {
   const stored = fakeModel(StationCoordinates, stations);
+  const { bulkWrite } = StationCoordinates;
+  let writes = 0;
+  StationCoordinates.updateOne = () => assert.fail('one write per station');
+  StationCoordinates.bulkWrite = (...args) => { writes++; return bulkWrite(...args); };
   const updated = await applyCorrections(compareWithCatalogue(stored, catalogue));
   assert.equal(updated, 4, 'every catalogued station gets its real-time flag recorded');
+  assert.equal(writes, 1, 'all corrections go in one bulk write');
   assert.equal(stored.length, stations.length);
   const steepbank = stored.find(record => record.station_id === '07DA044');
   assert.deepEqual([steepbank.latitude, steepbank.longitude], ['56.86738', '-111.13975']);
