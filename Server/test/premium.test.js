@@ -89,3 +89,17 @@ test('requirePremium lets members through and answers 403 for everyone else', as
   assert.equal(denied.status, 403);
   assert.equal(denied.body.code, 'premium_required');
 });
+
+test('the three entitlement lookups start together rather than one after another', async () => {
+  const started = [];
+  const track = (Model, method) => {
+    const original = Model[method];
+    Model[method] = (...args) => { started.push(Model.modelName); return original(...args); };
+  };
+  track(LifetimePremium, 'exists');
+  track(AppleSubscription, 'exists');
+  track(CustomerMap, 'findOne');
+  const pending = hasPremiumAccess('user_a');
+  assert.deepEqual(started, ['LifetimePremium', 'AppleSubscription', 'CustomerMap']);
+  assert.equal(await pending, false);
+});

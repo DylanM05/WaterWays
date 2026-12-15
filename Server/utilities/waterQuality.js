@@ -36,17 +36,27 @@ function percentile(sorted, fraction) {
  * series are left alone.
  */
 function spikeMask(values) {
-    const present = values.filter(value => value !== null).sort((a, b) => a - b);
+    const present = Float64Array.from(values.filter(value => value !== null)).sort(); // numeric, and much faster than a comparator
     const normalRange = present.length ? percentile(present, 0.99) - percentile(present, 0.01) : 0;
+    const floor = Math.max(normalRange, 0.1);
 
     return values.map((value, index) => {
         if (value === null) return false;
 
         const neighbours = [];
+        let lowest = Infinity;
+        let highest = -Infinity;
         for (let j = Math.max(0, index - NEIGHBOURS); j <= Math.min(values.length - 1, index + NEIGHBOURS); j++) {
-            if (j !== index && values[j] !== null) neighbours.push(values[j]);
+            if (j !== index && values[j] !== null) {
+                neighbours.push(values[j]);
+                lowest = Math.min(lowest, values[j]);
+                highest = Math.max(highest, values[j]);
+            }
         }
         if (neighbours.length < MIN_NEIGHBOURS) return false;
+        // The neighbours' median lies between their lowest and highest, so a reading within the normal
+        // range of all of them can't be a spike; this skips the medians for almost every reading.
+        if (value - lowest <= floor && highest - value <= floor) return false;
 
         const centre = median(neighbours);
         const spread = median(neighbours.map(neighbour => Math.abs(neighbour - centre)));
@@ -70,13 +80,15 @@ function cleanReadings(records) {
     const levelSpikes = spikeMask(levels);
     const dischargeSpikes = spikeMask(discharges);
 
-    return records
-        .map((record, index) => ({
-            ...record,
-            water_level: levelSpikes[index] ? null : levels[index],
-            discharge: dischargeSpikes[index] ? null : discharges[index]
-        }))
-        .filter(record => record.water_level !== null || record.discharge !== null);
+    const cleaned = [];
+    records.forEach((record, index) => {
+        const water_level = levelSpikes[index] ? null : levels[index];
+        const discharge = dischargeSpikes[index] ? null : discharges[index];
+        if (water_level === null && discharge === null) return;
+        // Most readings come through unchanged; those are passed on rather than copied.
+        cleaned.push(water_level === record.water_level && discharge === record.discharge ? record : { ...record, water_level, discharge });
+    });
+    return cleaned;
 }
 
 module.exports = {

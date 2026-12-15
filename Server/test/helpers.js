@@ -28,7 +28,9 @@ function matchesCondition(value, condition) {
   return value === condition;
 }
 
-const matches = (doc, filter = {}) => Object.entries(filter).every(([key, condition]) => matchesCondition(doc[key], condition));
+const matches = (doc, filter = {}) => Object.entries(filter).every(([key, condition]) =>
+  key === '$or' ? condition.some(branch => matches(doc, branch)) : matchesCondition(doc[key], condition)
+);
 
 // A query that can be awaited directly or chained like Mongoose's (.sort(), .limit(), .lean(), .select()).
 function query(getDocs, { single = false } = {}) {
@@ -163,7 +165,7 @@ async function serve(app) {
 
   // Uses http directly: fetch adds Cache-Control: no-cache to conditional requests, which hides 304s.
   const request = (path, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body));
+    const payload = body === undefined ? undefined : (typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
     const req = http.request(base + path, {
       method,
       headers: payload === undefined ? headers : { 'Content-Type': 'application/json', ...headers }
