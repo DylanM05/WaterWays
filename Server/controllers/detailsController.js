@@ -96,7 +96,8 @@ const getCompassDirection = (degree) => {
 // A forecast is fresh for 15 minutes, and kept for a few hours more to serve when Open-Meteo can't be called.
 const WEATHER_FRESH_MS = 15 * 60 * 1000;
 // Two kinds per station; only listed stations get this far.
-const weatherCache = boundedCache({ stdTTL: 6 * 60 * 60, maxKeys: 10000 });
+// Stored by reference, so the formatted responses below stay attached to their forecast.
+const weatherCache = boundedCache({ stdTTL: 6 * 60 * 60, maxKeys: 10000, useClones: false });
 // After a failed call, a station's forecast isn't asked for again for a minute.
 const weatherFailures = boundedCache({ stdTTL: 60, maxKeys: 10000 });
 const weatherRequests = new Map();
@@ -173,7 +174,8 @@ async function getStationWeather(stationId, kind) {
 
       try {
         const { data } = await axios.get(OPEN_METEO_URL, { params, timeout: 10000 });
-        weatherCache.set(key, { data, fetchedAt: Date.now() });
+        // A reply that isn't JSON (an empty body, an HTML error page) isn't kept, so the next request tries again.
+        if (data && typeof data === 'object') weatherCache.set(key, { data, fetchedAt: Date.now() });
         return data;
       } catch (error) {
         weatherFailures.set(key, true);
@@ -185,6 +187,15 @@ async function getStationWeather(stationId, kind) {
     weatherRequests.set(key, request);
   }
   return weatherRequests.get(key);
+}
+
+// Each forecast's formatted responses, encoded once and dropped with the forecast.
+const weatherViews = new WeakMap();
+function sendWeatherView(req, res, forecast, view, build) {
+  let views = weatherViews.get(forecast);
+  if (!views) weatherViews.set(forecast, views = {});
+  views[view] ??= encodeJson(build());
+  return sendEncoded(req, res, views[view]);
 }
 
 function sendWeatherError(res, error, message) {
@@ -251,18 +262,17 @@ exports.getPressure = async (req, res) => {
   const stationId = req.params.id;
 
   try {
-    const pressureData = (await getStationWeather(stationId, 'gmt')).hourly;
+    const forecast = await getStationWeather(stationId, 'gmt');
+    const pressureData = forecast.hourly;
     if (!pressureData) {
       return res.status(500).json({ error: 'Error fetching pressure data' });
     }
 
-    const formattedTimestamps = pressureData.time.map(formatDateTime);
-
-    res.json({
-      time: formattedTimestamps,
+    return await sendWeatherView(req, res, forecast, 'pressure', () => ({
+      time: pressureData.time.map(formatDateTime),
       surfacePressure: pressureData.surface_pressure,
       pressureMsl: pressureData.pressure_msl
-    });
+    }));
   } catch (error) {
     sendWeatherError(res, error, 'Error fetching pressure data');
   }
@@ -276,28 +286,30 @@ exports.getHourlyWeather = async (req, res) => {
     if (!hourlyWeatherResponse.hourly) {
       return res.status(500).json({ error: 'Error fetching hourly weather data' });
     }
-    // The cached forecast covers the week; this view shows the first three days.
-    const hourlyWeatherData = Object.fromEntries(
-      Object.entries(hourlyWeatherResponse.hourly).map(([name, values]) => [name, values.slice(0, HOURLY_FORECAST_HOURS)])
-    );
+    return await sendWeatherView(req, res, hourlyWeatherResponse, 'hourly', () => {
+      // The cached forecast covers the week; this view shows the first three days.
+      const hourlyWeatherData = Object.fromEntries(
+        Object.entries(hourlyWeatherResponse.hourly).map(([name, values]) => [name, values.slice(0, HOURLY_FORECAST_HOURS)])
+      );
 
-    const formattedTimestamps = hourlyWeatherData.time.map(formatDateTime);
+      const formattedTimestamps = hourlyWeatherData.time.map(formatDateTime);
 
-    res.json({
-      time: formattedTimestamps,
-      temperature: hourlyWeatherData.temperature_2m,
-      weatherCode: hourlyWeatherData.weather_code,
-      relativeHumidity: hourlyWeatherData.relative_humidity_2m,
-      apparentTemperature: hourlyWeatherData.apparent_temperature,
-      precipitationProbability: hourlyWeatherData.precipitation_probability,
-      rawTime: hourlyWeatherData.time,
-      utcOffsetSeconds: hourlyWeatherResponse.utc_offset_seconds,
-      timezone: hourlyWeatherResponse.timezone,
-      precipitation: hourlyWeatherData.precipitation,
-      windSpeed: hourlyWeatherData.wind_speed_10m,
-      windGusts: hourlyWeatherData.wind_gusts_10m,
-      windDirection: hourlyWeatherData.wind_direction_10m,
-      isDay: hourlyWeatherData.is_day
+      return {
+        time: formattedTimestamps,
+        temperature: hourlyWeatherData.temperature_2m,
+        weatherCode: hourlyWeatherData.weather_code,
+        relativeHumidity: hourlyWeatherData.relative_humidity_2m,
+        apparentTemperature: hourlyWeatherData.apparent_temperature,
+        precipitationProbability: hourlyWeatherData.precipitation_probability,
+        rawTime: hourlyWeatherData.time,
+        utcOffsetSeconds: hourlyWeatherResponse.utc_offset_seconds,
+        timezone: hourlyWeatherResponse.timezone,
+        precipitation: hourlyWeatherData.precipitation,
+        windSpeed: hourlyWeatherData.wind_speed_10m,
+        windGusts: hourlyWeatherData.wind_gusts_10m,
+        windDirection: hourlyWeatherData.wind_direction_10m,
+        isDay: hourlyWeatherData.is_day
+      };
     });
   } catch (error) {
     sendWeatherError(res, error, 'Error fetching hourly weather data');
@@ -306,6 +318,8 @@ exports.getHourlyWeather = async (req, res) => {
 
 // The station list only changes when stations are re-imported.
 const RIVERS_CACHE_TTL_SECONDS = 6 * 60 * 60;
+// One river list per province and the province counts, as encoded responses.
+const riverListCache = boundedCache({ stdTTL: RIVERS_CACHE_TTL_SECONDS, maxKeys: 50, useClones: false });
 
 // GET /details/alerts/:id: Environment Canada weather alerts covering the station. Free for everyone,
 // since they're safety information.
@@ -330,15 +344,7 @@ exports.getRiversByProvince = async (req, res) => {
   }
   const cacheKey = `rivers-${province}`;
 
-  const cachedBody = waterDataCache.get(cacheKey);
-  if (cachedBody) {
-    // Cached JSON text, explicitly served as JSON; Helmet also sets nosniff.
-    res.type('application/json');
-    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
-    return res.send(cachedBody);
-  }
-
-  try {
+  const load = async () => {
     const data = await StationCoordinates.find({ province: province }).lean();
 
     const groupedRivers = data.reduce((acc, item) => {
@@ -350,12 +356,12 @@ exports.getRiversByProvince = async (req, res) => {
       return acc;
     }, {});
 
-    const body = JSON.stringify(groupedRivers);
-    waterDataCache.set(cacheKey, body, RIVERS_CACHE_TTL_SECONDS);
-    // Cached JSON text, explicitly served as JSON; Helmet also sets nosniff.
-    res.type('application/json');
-    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
-    res.send(body);
+    return encodeJson(groupedRivers);
+  };
+
+  try {
+    const entry = await riverListCache.cached(cacheKey, RIVERS_CACHE_TTL_SECONDS, load);
+    return await sendEncoded(req, res, entry);
   } catch (error) {
     console.error('Error fetching rivers by province:', error);
     res.status(500).json({ error: 'Error fetching rivers by province' });
@@ -366,15 +372,7 @@ exports.getRiversByProvince = async (req, res) => {
 exports.getProvinceCounts = async (req, res) => {
   const cacheKey = 'province-counts';
 
-  const cachedBody = waterDataCache.get(cacheKey);
-  if (cachedBody) {
-    // Cached JSON text, explicitly served as JSON; Helmet also sets nosniff.
-    res.type('application/json');
-    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
-    return res.send(cachedBody);
-  }
-
-  try {
+  const load = async () => {
     const data = await StationCoordinates.find({}).select('stationName province').lean();
 
     const rivers = {};
@@ -392,12 +390,12 @@ exports.getProvinceCounts = async (req, res) => {
     }
     for (const province of Object.keys(counts)) counts[province].rivers = rivers[province].size;
 
-    const body = JSON.stringify(counts);
-    waterDataCache.set(cacheKey, body, RIVERS_CACHE_TTL_SECONDS);
-    // Cached JSON text, explicitly served as JSON; Helmet also sets nosniff.
-    res.type('application/json');
-    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
-    res.send(body);
+    return encodeJson(counts);
+  };
+
+  try {
+    const entry = await riverListCache.cached(cacheKey, RIVERS_CACHE_TTL_SECONDS, load);
+    return await sendEncoded(req, res, entry);
   } catch (error) {
     console.error('Error counting stations by province:', error);
     res.status(500).json({ error: 'Error counting stations by province' });
@@ -414,19 +412,14 @@ exports.getWeeklyWeather = async (req, res) => {
       console.error('Error fetching weekly weather data: No daily data found');
       return res.status(500).json({ error: 'Error fetching weekly weather data' });
     }
-    const formattedDates = dailyData.time.map(formatDate);
-    const formattedSunrise = dailyData.sunrise.map(formatTime);
-    const formattedSunset = dailyData.sunset.map(formatTime);
-    const weatherDescriptions = dailyData.weather_code.map(code => weatherCodeMapping[code] || 'Unknown');
-
-    res.json({
-      dates: formattedDates,
+    return await sendWeatherView(req, res, weeklyWeatherResponse, 'weekly', () => ({
+      dates: dailyData.time.map(formatDate),
       rawDates: dailyData.time,
       utcOffsetSeconds: weeklyWeatherResponse.utc_offset_seconds,
       timezone: weeklyWeatherResponse.timezone,
       weather: {
         codes: dailyData.weather_code,
-        descriptions: weatherDescriptions
+        descriptions: dailyData.weather_code.map(code => weatherCodeMapping[code] || 'Unknown')
       },
       temperature: {
         max: dailyData.temperature_2m_max,
@@ -439,8 +432,8 @@ exports.getWeeklyWeather = async (req, res) => {
         units: weeklyWeatherResponse.daily_units.apparent_temperature_max
       },
       sun: {
-        sunrise: formattedSunrise,
-        sunset: formattedSunset,
+        sunrise: dailyData.sunrise.map(formatTime),
+        sunset: dailyData.sunset.map(formatTime),
         rawSunrise: dailyData.sunrise,
         rawSunset: dailyData.sunset,
         daylightDuration: dailyData.daylight_duration.map(seconds => {
@@ -470,7 +463,7 @@ exports.getWeeklyWeather = async (req, res) => {
         dominantDirection: dailyData.wind_direction_10m_dominant,
         units: weeklyWeatherResponse.daily_units.wind_speed_10m_max
       }
-    });
+    }));
   } catch (error) {
     sendWeatherError(res, error, 'Error fetching weekly weather forecast');
   }

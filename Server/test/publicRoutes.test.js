@@ -226,6 +226,22 @@ test('official records are premium, like History', async () => {
   assert.equal(response.headers['cache-control'], undefined);
 });
 
+test('an empty weekly forecast keeps its error response and retries on the next request', async t => {
+  const forecast = {
+    daily: { time: ['2026-11-13'], sunrise: [], sunset: [], weather_code: [0], daylight_duration: [] },
+    daily_units: {}
+  };
+  const get = t.mock.method(require('axios'), 'get', async () => ({ data: forecast }));
+  get.mock.mockImplementationOnce(async () => ({ data: '' }));
+  const path = '/details/weather/weekly/05OC001';
+  const first = await api.request(path);
+  assert.equal(first.status, 500);
+  assert.deepEqual(first.body, { error: 'Error fetching weekly weather data' });
+  assert.deepEqual((await api.request(path)).body.rawDates, forecast.daily.time);
+  assert.deepEqual((await api.request(path)).body.rawDates, forecast.daily.time);
+  assert.equal(get.mock.callCount(), 2);
+});
+
 test('alerts for a station are public and briefly cacheable', async () => {
   const { resetAlertCache } = require('../utilities/weatherAlerts');
   resetAlertCache();
