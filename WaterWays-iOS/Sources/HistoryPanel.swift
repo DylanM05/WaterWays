@@ -25,19 +25,6 @@ private enum HistoryRange: String, CaseIterable, Identifiable {
         }
     }
 
-    var chipTitle: String {
-        switch self {
-        case .days30: "30d"
-        case .days90: "90d"
-        case .year1: "1y"
-        case .years5: "5y"
-        case .years10: "10y"
-        case .years25: "25y"
-        case .all: "All"
-        case .custom: "Custom"
-        }
-    }
-
     /// Length in days; nil for all records and custom ranges.
     var days: Int? {
         switch self {
@@ -237,27 +224,29 @@ struct StationHistoryTab: View {
 
     private func premiumCard(signedIn: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Image(systemName: "crown")
-                .font(.system(size: 26, weight: .medium))
+            Label("WaterWays Premium", systemImage: "chart.xyaxis.line")
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.accent)
-                .frame(width: 58, height: 58)
-                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 18))
-                .accessibilityHidden(true)
-            Text("WaterWays Premium")
-                .font(.display(24))
+            Text("Station history")
+                .font(.display(26))
                 .tracking(-0.4)
                 .foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 10) {
-                benefit("Archived levels and flows", systemImage: "clock.arrow.circlepath")
-                benefit("Typical-year comparisons", systemImage: "chart.xyaxis.line")
-                benefit("Saved rivers and stations", systemImage: "heart")
+            Text("Compare this station’s readings with a typical year and see when levels and flows peaked.")
+                .font(.body)
+                .foregroundStyle(Theme.ink2)
+            Divider()
+            VStack(alignment: .leading, spacing: 14) {
+                benefit("Choose a date range", systemImage: "calendar")
+                benefit("Compare monthly averages", systemImage: "chart.bar")
+                benefit("Check record highs and lows", systemImage: "arrow.up.arrow.down")
+                benefit("Save rivers and stations", systemImage: "heart")
             }
             if signedIn {
-                NavigationLink { MembershipView() } label: { Text("See Premium") }
+                NavigationLink { MembershipView() } label: { Text("View membership") }
                     .buttonStyle(PrimaryButtonStyle())
             } else {
-                Button("Sign In") { isAuthPresented = true }
+                Button("Sign in") { isAuthPresented = true }
                     .buttonStyle(PrimaryButtonStyle())
             }
         }
@@ -306,20 +295,9 @@ struct StationHistoryTab: View {
                 .tracking(-0.27)
                 .foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HistoryChips(
-                    options: HistoryRange.allCases
-                        .filter { mode == .timeline || $0.supportsSeasonal }
-                        .map { ($0, $0.chipTitle, $0.title) },
-                    selection: $range
-                )
-            }
-            if mode == .timeline {
-                HistoryChips(
-                    options: HistoryInterval.allCases.map { ($0, $0.title, "\($0.title) averages") },
-                    selection: Binding(get: { effectiveInterval }, set: { interval = $0 }),
-                    isEnabled: isAvailable
-                )
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { rangeControls }
+                VStack(alignment: .leading, spacing: 6) { rangeControls }
             }
             if range == .custom { customDates }
             chartContent
@@ -327,6 +305,48 @@ struct StationHistoryTab: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardBackground()
+    }
+
+    @ViewBuilder
+    private var rangeControls: some View {
+        Menu {
+            Picker("Date range", selection: $range) {
+                ForEach(HistoryRange.allCases.filter { mode == .timeline || $0.supportsSeasonal }) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+        } label: {
+            controlLabel(range.title, icon: "calendar")
+        }
+        .accessibilityLabel("Date range, \(range.title)")
+        if mode == .timeline {
+            Menu {
+                Picker("Averaging interval", selection: Binding(get: { effectiveInterval }, set: { interval = $0 })) {
+                    ForEach(HistoryInterval.allCases) { option in
+                        Text(option.title).tag(option).disabled(!isAvailable(option))
+                    }
+                }
+                if !isAvailable(.day) {
+                    Text("Daily and weekly averages are available for up to one year.")
+                }
+            } label: {
+                controlLabel(effectiveInterval.title, icon: "chart.bar")
+            }
+            .accessibilityLabel("Averaging interval, \(effectiveInterval.title)")
+        }
+    }
+
+    private func controlLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(title)
+            Image(systemName: "chevron.down").font(.caption.bold())
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Theme.accent)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var customDates: some View {
@@ -718,14 +738,14 @@ struct StationHistoryTab: View {
     private func recordsCard(_ records: WaterRecords.Metric) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Records")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.ink2)
+                Text("Station records")
+                    .font(.display(18))
+                    .foregroundStyle(Theme.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 if let firstYear = records.firstYear, let lastYear = records.lastYear {
                     let years = firstYear == lastYear ? String(firstYear) : "\(firstYear)–\(lastYear)"
-                    Text(years).font(.system(size: 12.5)).foregroundStyle(Theme.ink3)
+                    Text(verbatim: years).font(.footnote).foregroundStyle(Theme.ink2)
                 }
             }
             if let high = records.recordHigh {
@@ -825,39 +845,6 @@ struct StationHistoryTab: View {
     }
 }
 
-/// The design's chips: small capsules, the chosen one filled with ink.
-private struct HistoryChips<Value: Hashable>: View {
-    let options: [(value: Value, title: String, label: String)]
-    @Binding var selection: Value
-    var isEnabled: (Value) -> Bool = { _ in true }
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(options, id: \.value) { option in
-                let selected = option.value == selection
-                let enabled = isEnabled(option.value)
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) { selection = option.value }
-                } label: {
-                    Text(option.title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(selected ? Theme.bg : Theme.ink2)
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(selected ? Theme.ink : .clear, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(!enabled)
-                .opacity(enabled ? 1 : 0.4)
-                .accessibilityLabel(option.label)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-    }
-}
-
 /// A key in a chart's legend: a solid line, a dashed one, or a band.
 private struct LegendItem: View {
     enum Style { case line, dashed, band }
@@ -937,7 +924,7 @@ private struct HistoryTile: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .cardBackground()
+        .background(systemImage == nil && unit != nil ? Theme.accentSoft : Theme.surface, in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .combine)
     }
 }

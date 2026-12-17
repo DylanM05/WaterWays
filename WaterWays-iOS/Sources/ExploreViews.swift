@@ -10,6 +10,8 @@ struct ExploreView: View {
     @FocusState private var searchFocused: Bool
     @State private var search = RiverSearchState()
     @State private var counts: [String: ProvinceCount] = [:]
+    @State private var savedLoaded = false
+    @State private var savedFailed = false
     @State private var saved = LatestReadings(readings: [:], lastReported: [:])
 
     private var searchText: String { query.trimmingCharacters(in: .whitespaces) }
@@ -19,42 +21,90 @@ struct ExploreView: View {
         clerk.user != nil && appState.isPremiumSubscriber ? appState.favorites : []
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sortByCount = false
+    @State private var retrySearch = false
+    @State private var mastheadHeight: CGFloat = 0
+
+    private var compact: Bool { searchFocused || !query.isEmpty }
+
+    private var masthead: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("WaterWays")
+                    .font(.display(36, weight: 800, relativeTo: .largeTitle))
+                    .tracking(-1.4)
+                    .accessibilityAddTraits(.isHeader)
+                Text("River levels and flows")
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(Theme.ink)
+            Spacer()
+            AccountAvatar()
+        }
+        .opacity(compact ? 0 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16).delay(compact ? 0 : 0.22), value: compact)
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 158)
+        .background(alignment: .bottom) {
+            Image("Headwaters")
+                .resizable()
+                .frame(height: 248)
+                .accessibilityHidden(true)
+        }
+        .background {
+            Theme.sky.padding(.top, -90)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Explore")
-                        .font(.display(34, relativeTo: .largeTitle))
-                        .tracking(-0.85)
-                        .foregroundStyle(Theme.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    AccountAvatar()
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 6)
+                masthead
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mastheadHeight = $0 }
+                    .allowsHitTesting(!compact)
+                    .accessibilityHidden(compact)
+                    .padding(.top, compact ? min(0, 28 - mastheadHeight) : 0)
 
-                RiverSearchField(text: $query, focused: $searchFocused)
-                    .padding(.top, 10)
-                    .padding(.bottom, 2)
+                RiverSearchField(text: $query, focused: $searchFocused, searching: compact)
+                    .padding(.top, -28)
+                    .padding(.bottom, 4)
 
-                if searchText.count >= RiverSearchState.minimumLength {
-                    RiverSearchPanel(state: search, query: searchText)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 6)
-                } else {
-                    if !savedStations.isEmpty { savedSection }
-                    places("Provinces", Province.all.filter { !$0.isTerritory })
-                    places("Territories", Province.all.filter(\.isTerritory))
+                VStack(spacing: 0) {
+                    if searchText.count >= RiverSearchState.minimumLength {
+                        RiverSearchPanel(state: search, query: searchText) { retrySearch.toggle() }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                    } else {
+                        if !compact && !savedStations.isEmpty { savedSection }
+                        places("Provinces", Province.all.filter { !$0.isTerritory })
+                        places("Territories", Province.all.filter(\.isTerritory))
+                    }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: searchText.count >= RiverSearchState.minimumLength)
             }
             .padding(.bottom, 24)
         }
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg)
+        .animation(reduceMotion ? nil : .timingCurve(0.36, 0, 0.22, 1, duration: 0.46), value: compact)
         .navigationTitle("Explore")
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: searchText) { search = await RiverSearchState.run(searchText, current: search) }
+        .task(id: SearchRequest(query: searchText, retry: retrySearch)) {
+            let text = searchText
+            search = RiverSearchState()
+            guard text.count >= RiverSearchState.minimumLength else { return }
+            let result = await RiverSearchState.run(text)
+            guard !Task.isCancelled else { return }
+            search = result
+            if !result.stations.isEmpty,
+               let readings = try? await APIClient.latestWaterData(stationIDs: result.stations.map(\.stationID)),
+               !Task.isCancelled {
+                search.readings = readings
+            }
+        }
         #if DEBUG
         .onAppear { if let text = DebugLaunch.search { query = text } }
         .navigationDestination(isPresented: .constant(DebugLaunch.opensScreen)) {
@@ -93,7 +143,8 @@ struct ExploreView: View {
                             SavedMiniCard(
                                 station: station,
                                 reading: saved.readings[station.stationID],
-                                trend: saved.trends[station.stationID]
+                                trend: saved.trends[station.stationID],
+                                status: saved.status(for: station, loaded: savedLoaded, failed: savedFailed)
                             )
                         }
                         .buttonStyle(.plain)
@@ -105,21 +156,34 @@ struct ExploreView: View {
     }
 
     private func places(_ title: String, _ places: [Province]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionHeading(title)
-            VStack(spacing: 0) {
-                ForEach(Array(places.enumerated()), id: \.element.id) { index, province in
-                    if index > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
-                    NavigationLink {
-                        RiverListView(province: province)
+        let ordered = sortByCount ? places.sorted {
+            (counts[$0.code]?.stations ?? 0) > (counts[$1.code]?.stations ?? 0)
+        } : places
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: title) {
+                if title == "Provinces", !counts.isEmpty {
+                    Menu {
+                        Picker("Sort regions", selection: $sortByCount) {
+                            Text("Name").tag(false)
+                            Text("Most stations").tag(true)
+                        }
                     } label: {
-                        ProvinceRow(province: province, stations: counts[province.code]?.stations)
+                        Label(sortByCount ? "Most stations" : "A–Z", systemImage: "arrow.up.arrow.down")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .padding(.vertical, -10)
                     }
-                    .buttonStyle(CardRowButtonStyle())
+                    .accessibilityLabel("Sort provinces and territories")
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .cardBackground()
+            CardRows(items: ordered) { province in
+                NavigationLink {
+                    RiverListView(province: province)
+                } label: {
+                    ProvinceRow(province: province, count: counts[province.code])
+                }
+                .buttonStyle(CardRowButtonStyle())
+            }
             .padding(.horizontal, 16)
         }
     }
@@ -134,9 +198,11 @@ struct ExploreView: View {
     private func loadSavedReadings() async {
         let stationIDs = savedStations.map(\.stationID)
         guard !stationIDs.isEmpty else { return }
-        if let result = try? await APIClient.latestWaterData(stationIDs: stationIDs), !Task.isCancelled {
-            saved = result
-        }
+        let result = try? await APIClient.latestWaterData(stationIDs: stationIDs)
+        guard !Task.isCancelled else { return }
+        saved = result ?? LatestReadings(readings: [:], lastReported: [:])
+        savedFailed = result == nil
+        savedLoaded = true
     }
 }
 
@@ -164,8 +230,8 @@ private struct AccountAvatar: View {
                 }
             }
             .foregroundStyle(Theme.accent)
-            .frame(width: 34, height: 34)
-            .background(Theme.accentSoft, in: Circle())
+            .frame(width: 44, height: 44)
+            .background(Theme.surface.opacity(0.82), in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Account")
@@ -174,31 +240,34 @@ private struct AccountAvatar: View {
 
 private struct ProvinceRow: View {
     let province: Province
-    let stations: Int?
+    let count: ProvinceCount?
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(province.code)
-                .font(.display(12.5, relativeTo: .caption1))
+        HStack(spacing: 14) {
+            Image("Region" + province.code)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 38, height: 38)
                 .foregroundStyle(Theme.accent)
-                .frame(width: 34, height: 34)
-                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityHidden(true)
-            Text(province.name)
-                .font(.system(size: 16))
-                .foregroundStyle(Theme.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let stations {
-                Text(stations == 1 ? "1 station" : "\(stations.formatted()) stations")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.ink3)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(province.name)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                if let count {
+                    Text("\(count.rivers.formatted()) rivers, \(stationCount(count.stations))")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.ink2)
+                }
             }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(Theme.ink3)
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 54)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
     }
 }
 
@@ -208,6 +277,7 @@ struct SavedMiniCard: View {
     let station: RiverStation
     let reading: LatestWaterReading?
     let trend: WaterTrend?
+    let status: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -217,7 +287,7 @@ struct SavedMiniCard: View {
                     .foregroundStyle(Theme.ink)
                     .lineLimit(2, reservesSpace: true)
                     .multilineTextAlignment(.leading)
-                Text(reading?.date.map { TimeAgo.label($0) } ?? " ")
+                Text(reading == nil ? station.stationID : status)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Theme.ink3)
             }
@@ -233,7 +303,7 @@ struct SavedMiniCard: View {
                     label: "The past 24 hours"
                 )
             } else {
-                Text(reading == nil ? " " : station.noReadingMessage)
+                Text(reading == nil && status == station.stationID ? "Loading readings…" : status)
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.ink2)
                     .frame(height: 78, alignment: .topLeading)
@@ -251,6 +321,11 @@ struct RiverListView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var filter = ""
+    @State private var showMap = false
+
+    private var matchingStations: [RiverStation] {
+        riverNames.flatMap { rivers[$0] ?? [] }
+    }
 
     private var riverNames: [String] {
         let names = rivers.keys.sorted()
@@ -273,6 +348,8 @@ struct RiverListView: View {
                 ErrorState(message: errorMessage, retry: loadRivers)
             } else if rivers.isEmpty {
                 ContentUnavailableView("No rivers found", systemImage: "water.waves")
+            } else if showMap {
+                StationBrowserMap(stations: matchingStations)
             } else {
                 List {
                     ForEach(groupedRiverNames, id: \.letter) { group in
@@ -283,15 +360,15 @@ struct RiverListView: View {
                                 } label: {
                                     HStack {
                                         Text(name.displayTitle)
-                                            .font(.system(size: 16))
+                                            .font(.body.weight(.medium))
                                             .foregroundStyle(Theme.ink)
                                         Spacer(minLength: 8)
-                                        Text("\(rivers[name]?.count ?? 0)")
+                                        Text(stationCount(rivers[name]?.count ?? 0))
                                             .font(.system(size: 13))
                                             .foregroundStyle(Theme.ink3)
                                             .accessibilityLabel(stationCount(rivers[name]?.count ?? 0))
                                     }
-                                    .padding(.vertical, 4)
+                                    .padding(.vertical, 8)
                                 }
                                 .listRowBackground(Theme.surface)
                                 .listRowSeparatorTint(Theme.line)
@@ -314,7 +391,14 @@ struct RiverListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
         .navigationTitle(province.name)
-        .searchable(text: $filter, prompt: "Filter rivers")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { MapToggle(showMap: $showMap).disabled(rivers.isEmpty) }
+        }
+        .searchable(text: $filter, prompt: "Find a river in \(province.name)")
+        #if DEBUG
+        .onAppear { if UserDefaults.standard.bool(forKey: "debugMap") { showMap = true } }
+        #endif
         .task { await loadRivers() }
         .refreshable { await loadRivers() }
     }
@@ -336,7 +420,22 @@ func stationCount(_ count: Int) -> String {
     count == 1 ? "1 station" : "\(count) stations"
 }
 
+private struct MapToggle: View {
+    @Binding var showMap: Bool
+
+    var body: some View {
+        Button { showMap.toggle() } label: {
+            Label(showMap ? "List" : "Map", systemImage: showMap ? "list.bullet" : "map")
+                .labelStyle(.titleAndIcon)
+                .font(.subheadline.weight(.semibold))
+        }
+        .accessibilityLabel(showMap ? "Show list" : "Show station map")
+    }
+}
+
 struct RiverDetailView: View {
+    @State private var showMap = false
+    @State private var reportingOnly = false
     @Environment(Clerk.self) private var clerk
     @EnvironmentObject private var appState: AppState
     let name: String
@@ -363,29 +462,24 @@ struct RiverDetailView: View {
         return components?.url
     }
 
+    private var visibleStations: [RiverStation] {
+        guard reportingOnly && !readingsFailed else { return stations }
+        return stations.filter { readings.readings[$0.stationID] != nil }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(summary)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.ink2)
-                    .padding(.horizontal, 4)
-                CardRows(items: stations) { station in
-                    NavigationLink {
-                        StationDetailView(station: station)
-                    } label: {
-                        StationRow(station: station, readings: readings, loaded: loaded, failed: readingsFailed)
-                    }
-                    .buttonStyle(CardRowButtonStyle())
-                }
+        Group {
+            if showMap {
+                StationBrowserMap(stations: visibleStations)
+            } else {
+                stationList
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
         }
         .background(Theme.bg)
-        .navigationTitle(name.displayTitle)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle(Province.name(for: province))
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { MapToggle(showMap: $showMap) }
             if let shareURL {
                 ToolbarItem(placement: .topBarTrailing) {
                     ShareLink(item: shareURL) { Image(systemName: "square.and.arrow.up") }
@@ -438,6 +532,39 @@ struct RiverDetailView: View {
             Button("OK", role: .cancel) { favoriteError = nil }
         } message: {
             Text(favoriteError ?? "Please try again.")
+        }
+    }
+
+    private var stationList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(name.displayTitle)
+                    .font(.display(26, relativeTo: .title1))
+                    .foregroundStyle(Theme.ink)
+                Text(summary).font(.subheadline).foregroundStyle(Theme.ink2)
+                if loaded && !readingsFailed && stations.count > 1 {
+                    SegmentedPills(options: [(false, "All stations"), (true, "Reporting")], selection: $reportingOnly, fill: true)
+                }
+                if readingsFailed {
+                    Button("Retry readings", systemImage: "arrow.clockwise") {
+                        Task { await loadLatestReadings() }
+                    }.buttonStyle(.bordered)
+                }
+                if visibleStations.isEmpty {
+                    ContentUnavailableView("No reporting stations", systemImage: "water.waves",
+                        description: Text("Choose All stations to see the full list."))
+                } else {
+                    CardRows(items: visibleStations) { station in
+                        NavigationLink {
+                            StationDetailView(station: station)
+                        } label: {
+                            StationRow(station: station, readings: readings, loaded: loaded, failed: readingsFailed)
+                        }
+                        .buttonStyle(CardRowButtonStyle())
+                    }
+                }
+            }
+            .padding(16)
         }
     }
 

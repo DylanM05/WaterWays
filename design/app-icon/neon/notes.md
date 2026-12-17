@@ -1,0 +1,3 @@
+- **1.svg — Bobber Drift**: A tilted crimson-and-porcelain fishing bobber with a brass push-button stem floating in a deep glacial-teal river swell ringed by crisp cyan ripples.
+- **2.svg — Rising Trout**: A sculptural Canadian rainbow-brook trout arching dynamically out of a curling glacial whitewater wave against a deep night-water backdrop.
+- **3.svg — River Bend**: An overhead sweeping glacial-cyan river S-curve winding through layered deep-teal valley contours with a classic crimson-and-cedar canoe cutting a crisp V-wake through the channel.

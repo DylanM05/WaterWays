@@ -183,7 +183,8 @@ enum WaterDataCache {
 struct WaterTab: View {
     let station: RiverStation
     let refreshToken: Int
-    @State private var days = 30
+    let openHistory: () -> Void
+    @State private var selectedDays: Int?
     @State private var chosenMetric: WaterMetric?
     @State private var errorMessage: String?
     @State private var isFetching = false
@@ -191,6 +192,13 @@ struct WaterTab: View {
     @State private var summaries: [WaterMetric: WaterMetricSummary] = [:]
     @State private var loaded = false
     private static let windows = [1, 3, 7, 14, 30]
+
+    private var days: Int {
+        if let selectedDays { return selectedDays }
+        guard let week = rangesByDays[7] else { return 30 }
+        let points = metric == .discharge ? week.dischargePoints : week.waterLevelPoints
+        return points.isEmpty ? 30 : 7
+    }
 
     private var metrics: [WaterMetric] { WaterMetric.allCases.filter { summaries[$0] != nil } }
     private var metric: WaterMetric? {
@@ -213,9 +221,9 @@ struct WaterTab: View {
                 ConditionsCard(summaries: summaries, metrics: metrics)
                 ReadingsCard(readings: rangesByDays[30]?.readings ?? [], metrics: metrics)
             } else if station.realtime == false {
-                WaterMessage(title: "No live readings", detail: "This station doesn’t send real-time data. Older records may be in History.")
+                WaterMessage(title: "No live readings", detail: "This station doesn’t send real-time data.", actionTitle: "Check station history", action: openHistory)
             } else {
-                WaterMessage(title: "No readings in the past 30 days", detail: "This station hasn’t reported recently. Older records may be in History.")
+                WaterMessage(title: "No readings in the past 30 days", detail: "This station hasn’t reported recently.", actionTitle: "Check station history", action: openHistory)
             }
         }
         .task(id: refreshToken) { await load(force: refreshToken > 0) }
@@ -226,16 +234,15 @@ struct WaterTab: View {
         let points = metric == .waterLevel ? range?.waterLevelPoints ?? [] : range?.dischargePoints ?? []
         let bounds = metric == .waterLevel ? range?.waterLevelBounds : range?.dischargeBounds
         return VStack(alignment: .leading, spacing: 12) {
-            Text(Self.windowTitle(days)).font(.display(18)).foregroundStyle(Theme.ink)
             ViewThatFits(in: .horizontal) {
                 HStack {
-                    metricPicker
+                    chartHeading(metric)
                     Spacer(minLength: 8)
-                    windowChips
-                }
-                VStack(alignment: .leading, spacing: 10) {
                     metricPicker
-                    windowChips
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    chartHeading(metric)
+                    metricPicker
                 }
             }
             if points.isEmpty {
@@ -246,12 +253,22 @@ struct WaterTab: View {
             } else if let bounds {
                 let padding = max((bounds.maximum - bounds.minimum) * 0.12, abs(bounds.maximum) * 0.002, 0.005)
                 // Re-created when the window or metric changes, which also clears the selection.
-                WaterLineChart(points: points, metric: metric, days: days, domain: (bounds.minimum - padding)...(bounds.maximum + padding))
-                    .id("\(days)-\(metric.rawValue)")
+                WaterLineChart(points: points, metric: metric, days: days, bounds: bounds, domain: (bounds.minimum - padding)...(bounds.maximum + padding))
+                    .id("\(days)-\(metric.rawValue)-\(refreshToken)")
             }
+            windowChips
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
         .cardBackground()
+    }
+
+    private func chartHeading(_ metric: WaterMetric) -> some View {
+        Text(metrics.count == 1 ? "\(metric.title) trend" : Self.windowTitle(days))
+            .font(.display(18))
+            .foregroundStyle(Theme.ink)
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
@@ -265,16 +282,19 @@ struct WaterTab: View {
     }
 
     private var windowChips: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(Self.windows, id: \.self) { window in
                 let selected = window == days
-                Button { days = window } label: {
-                    Text("\(window)d")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(selected ? Theme.bg : Theme.ink2)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(selected ? Theme.ink : .clear, in: Capsule())
+                Button { selectedDays = window } label: {
+                    Text(window == 1 ? "24h" : "\(window)d")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .foregroundStyle(selected ? Theme.accentInk : Theme.ink2)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(selected ? Theme.accent : .clear, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.windowTitle(window))
@@ -320,14 +340,15 @@ struct WaterTab: View {
 private struct WaterMessage: View {
     let title: String
     let detail: String
-    var retry: (() -> Void)?
+    var actionTitle = "Try again"
+    var action: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.ink)
             Text(detail).font(.system(size: 14)).foregroundStyle(Theme.ink2)
-            if let retry {
-                Button("Try Again", action: retry)
+            if let action {
+                Button(actionTitle, action: action)
                     .buttonStyle(.bordered)
                     .padding(.top, 6)
             }
@@ -338,89 +359,90 @@ private struct WaterMessage: View {
     }
 }
 
-/// The latest reading: the level (or the flow, at stations that only measure flow) large, its change over 24
-/// hours, the flow and the level's 30-day range beside it, and a ruler showing where the level sits in that range.
 private struct NowCard: View {
     let level: WaterMetricSummary?
     let flow: WaterMetricSummary?
 
     var body: some View {
-        let metric: WaterMetric = level != nil ? .waterLevel : .discharge
-        if let lead = level ?? flow {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(metric.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.ink2)
-                    ReadingNumber(value: metric.format(lead.latest), unit: metric.unit, size: 54)
-                    ChangePill(change: lead.change24h, latest: lead.latest, metric: metric)
-                    VStack(alignment: .leading, spacing: 4) {
-                        if level != nil, let flow {
-                            figure("Flow", WaterMetric.discharge.format(flow.latest), unit: WaterMetric.discharge.unit)
-                        }
-                        if let level {
-                            figure(
-                                "30-day range",
-                                "\(WaterMetric.waterLevel.format(level.low))–\(WaterMetric.waterLevel.format(level.high))",
-                                unit: WaterMetric.waterLevel.unit
-                            )
-                        }
+        VStack(alignment: .leading, spacing: 14) {
+            if let level {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        reading(level, metric: .waterLevel)
+                        Text("30-day range  \(WaterMetric.waterLevel.format(level.low))–\(WaterMetric.waterLevel.format(level.high)) m")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.82))
                     }
-                    .padding(.top, 4)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-                if let level {
-                    LevelRuler(value: level.latest, low: level.low, high: level.high)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    LevelRuler(value: level.latest, low: level.low, high: level.high, height: 148)
                 }
             }
-            .padding(18)
-            .cardBackground()
+            if let flow {
+                if level != nil { Divider().overlay(.white.opacity(0.24)) }
+                reading(flow, metric: .discharge)
+            }
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.petrol, in: RoundedRectangle(cornerRadius: 20))
     }
-}
 
-extension NowCard {
-    /// A smaller figure under the reading: "Flow 1,210 m³/s".
-    fileprivate func figure(_ title: String, _ value: String, unit: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(title)
-            Text(value).font(.number(16)).foregroundStyle(Theme.ink)
-            Text(unit)
+    private func reading(_ summary: WaterMetricSummary, metric: WaterMetric) -> some View {
+        let secondary = metric == .discharge && level != nil
+        let tint = metric == .waterLevel ? Color(red: 0.51, green: 0.92, blue: 0.90) : Color(red: 1, green: 0.80, blue: 0.50)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(metric == .waterLevel ? "Water level" : "Flow")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(tint)
+                if !secondary || level?.latestTime != summary.latestTime {
+                    Text(summary.latestTime, format: .dateTime.month(.abbreviated).day().hour().minute().timeZone())
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.82))
+                }
+            }
+            let value = HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(metric.format(summary.latest))
+                    .font(.number(secondary ? 28 : 54))
+                    .tracking(secondary ? -0.6 : -1.3)
+                Text(metric.unit)
+                    .font(.number(secondary ? 16 : 22, weight: 500))
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.55)
+            if secondary {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) {
+                        value
+                        Spacer(minLength: 8)
+                        delta(summary, metric: metric, tint: tint)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        value
+                        delta(summary, metric: metric, tint: tint)
+                    }
+                }
+            } else {
+                value
+                delta(summary, metric: metric, tint: tint)
+            }
         }
-        .font(.system(size: 13))
-        .foregroundStyle(Theme.ink2)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
         .accessibilityElement(children: .combine)
     }
-}
 
-/// "↑ 0.18 m in 24 h" on the accent when rising, or on the sunk colour when falling or steady.
-private struct ChangePill: View {
-    let change: Double?
-    let latest: Double
-    let metric: WaterMetric
-
-    var body: some View {
-        if let change {
-            let decimals = metric.decimals(for: latest)
+    @ViewBuilder
+    private func delta(_ summary: WaterMetricSummary, metric: WaterMetric, tint: Color) -> some View {
+        if let change = summary.change24h {
+            let decimals = metric.decimals(for: summary.latest)
             let steady = (abs(change) * pow(10, Double(decimals))).rounded() == 0
-            let rising = !steady && change > 0
             let amount = WaterFormat.number(abs(change), decimals: decimals)
-            HStack(spacing: 5) {
-                Image(systemName: steady ? "minus" : rising ? "arrow.up" : "arrow.down")
-                    .font(.system(size: 11, weight: .bold))
-                Text(steady ? "Steady over 24 h" : "\(amount) \(metric.unit) in 24 h")
-            }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(rising ? Theme.accent : Theme.ink2)
-            .padding(.leading, 9)
-            .padding(.trailing, 11)
-            .frame(height: 26)
-            .background(rising ? Theme.accentSoft : Theme.sunk, in: Capsule())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(steady ? "Steady over 24 hours" : "\(rising ? "Up" : "Down") \(amount) \(metric.unit) in the past 24 hours")
+            Label(steady ? "Steady over 24 h" : "\(amount) \(metric.unit) in 24 h", systemImage: steady ? "minus" : change > 0 ? "arrow.up.right" : "arrow.down.right")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+                .accessibilityLabel(steady ? "Steady over 24 hours" : "\(change > 0 ? "Up" : "Down") \(amount) \(metric.unit) over 24 hours")
         }
     }
 }
@@ -508,11 +530,11 @@ struct LevelRuler: View {
         context.fill(Path { path in
             path.addLines([CGPoint(x: 0, y: waterY - 5), CGPoint(x: pointer, y: waterY), CGPoint(x: 0, y: waterY + 5)])
             path.closeSubpath()
-        }, with: .color(Theme.accent))
+        }, with: .color(.white))
 
         let highY = y(high), lowY = y(low)
         context.fill(Path(roundedRect: CGRect(x: barX, y: highY, width: 4, height: max(lowY - highY, 2)), cornerRadius: 2),
-                     with: .color(Theme.ink3.opacity(0.45)))
+                     with: .color(.white.opacity(0.6)))
     }
 }
 
@@ -526,7 +548,7 @@ private struct ConditionsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Conditions").font(.display(18)).foregroundStyle(Theme.ink)
+                Text("30-day summary").font(.display(18)).foregroundStyle(Theme.ink)
                 Spacer(minLength: 8)
                 if let latestTime {
                     Text(latestTime, format: .dateTime.month(.abbreviated).day().hour().minute())
@@ -544,11 +566,11 @@ private struct ConditionsCard: View {
                 .padding(.bottom, 6)
                 row("24 h") { summary, metric in change(summary.change24h, summary, metric) }
                 row("7 days") { summary, metric in change(summary.change7d, summary, metric) }
-                row("30-day average") { summary, metric in
+                row("Average") { summary, metric in
                     value(summary.average, metric, detail: averageComparison(summary, metric))
                 }
-                row("30-day low") { summary, metric in value(summary.low, metric, detail: Self.time(summary.lowTime)) }
-                row("30-day high") { summary, metric in value(summary.high, metric, detail: Self.time(summary.highTime)) }
+                row("Low") { summary, metric in value(summary.low, metric, detail: Self.time(summary.lowTime)) }
+                row("High") { summary, metric in value(summary.high, metric, detail: Self.time(summary.highTime)) }
             }
         }
         .padding(16)
@@ -608,7 +630,13 @@ private struct ReadingsCard: View {
     var body: some View {
         let rows = rows
         VStack(alignment: .leading, spacing: 0) {
-            Text("Readings").font(.display(18)).foregroundStyle(Theme.ink).padding(.bottom, 10)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Readings").font(.display(18)).foregroundStyle(Theme.ink)
+                Spacer()
+                Text(TimeZone.current.abbreviation() ?? TimeZone.current.identifier)
+                    .font(.footnote).foregroundStyle(Theme.ink2)
+            }
+            .padding(.bottom, 10)
             ForEach(rows.prefix(shown)) { reading in
                 Rectangle().fill(Theme.line).frame(height: 1)
                 HStack(spacing: 12) {
@@ -648,10 +676,33 @@ struct WaterLineChart: View {
     let points: [WaterPoint]
     let metric: WaterMetric
     let days: Int
+    let bounds: (minimum: Double, maximum: Double)
     let domain: ClosedRange<Double>
     @State private var selectedPoint: WaterPoint?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if let selectedPoint {
+                    Text("\(metric.format(selectedPoint.value)) \(metric.unit)")
+                        .foregroundStyle(metric.color)
+                    Spacer(minLength: 0)
+                    Text(selectedPoint.time, format: .dateTime.month(.abbreviated).day().hour().minute())
+                } else {
+                    Text("Low \(metric.format(bounds.minimum)) \(metric.unit)")
+                    Spacer(minLength: 0)
+                    Text("High \(metric.format(bounds.maximum)) \(metric.unit)")
+                }
+            }
+            .font(.footnote.weight(.medium))
+            .monospacedDigit()
+            .foregroundStyle(Theme.ink2)
+            .accessibilityElement(children: .combine)
+            chart
+        }
+    }
+
+    private var chart: some View {
         Chart {
             ForEach(points) { point in
                 AreaMark(x: .value("Time", point.time), yStart: .value("Base", domain.lowerBound), yEnd: .value(metric.title, point.value))
@@ -660,24 +711,14 @@ struct WaterLineChart: View {
                     .foregroundStyle(metric.color)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             }
-            // Outside the loop: one selection line, not one per point.
+            if points.count == 1, let point = points.first {
+                PointMark(x: .value("Time", point.time), y: .value(metric.title, point.value))
+                    .foregroundStyle(metric.color)
+            }
             if let selectedPoint {
                 RuleMark(x: .value("Selected time", selectedPoint.time))
                     .foregroundStyle(Theme.ink3)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .annotation(position: .top, spacing: 6, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(metric.format(selectedPoint.value)) \(metric.unit)")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(Theme.ink)
-                            Text(selectedPoint.time.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Theme.ink2)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .cardBackground(cornerRadius: 10)
-                    }
                 PointMark(x: .value("Selected time", selectedPoint.time), y: .value(metric.title, selectedPoint.value))
                     .foregroundStyle(metric.color)
                     .symbolSize(40)
@@ -714,10 +755,11 @@ struct WaterLineChart: View {
                                       point.time != selectedPoint?.time else { return }
                                 selectedPoint = point
                             }
+                            .onEnded { _ in selectedPoint = nil }
                     )
             }
         }
-        .frame(height: 220)
+        .frame(height: 180)
         .accessibilityLabel("\(metric.title) chart")
     }
 }

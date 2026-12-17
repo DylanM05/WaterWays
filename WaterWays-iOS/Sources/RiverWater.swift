@@ -6,15 +6,16 @@ import SwiftUI
 /// is drawn still and nothing passes by.
 struct RiverWater: View {
     var focused: Bool
+    let joinsLandscape: Bool
     @State private var river = RiverSimulation()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
             Canvas { context, size in
-                river.layout(size: size)
+                river.layout(size: size, joinsLandscape: joinsLandscape)
                 if !reduceMotion {
-                    river.advance(to: timeline.date.timeIntervalSinceReferenceDate, current: focused ? 2.6 : 1)
+                    river.advance(to: timeline.date.timeIntervalSinceReferenceDate, current: focused && !joinsLandscape ? 1.4 : 1)
                 }
                 river.draw(in: &context, focused: focused)
             }
@@ -79,7 +80,15 @@ private final class RiverSimulation {
 
     private enum Kind { case bobber, duck, fish }
 
+    private struct Visit {
+        let start: Double
+        let end: Double
+        let began: Double
+        let duration: Double
+    }
+
     private struct Creature {
+        var visit: Visit?
         var kind: Kind
         var direction: Double
         var from: Double, to: Double
@@ -98,17 +107,22 @@ private final class RiverSimulation {
         var stroke: (start: Double, peak: Double, end: Double, duration: Double, peakAt: Double, time: Double)?
     }
 
+    private var joinsLandscape = false
     private var size = CGSize.zero
     private var geometry = Geometry()
     private var shallowPath = Path()
     private var waterPath = Path()
     private var foamPaths: [Path] = []
+    private var flowTime = 0.0
     private var foamOffset = 0.0
     private var streaks: [Streak] = []
     private var creatures: [Creature] = []
     private var lastTime: Double?
     private var current = 1.0
     private var nextSpawn = 0.0
+    private var duckHeadingUpstream = Bool.random()
+    private var bobber = FloatingBobber()
+    private var bobberTime = -between(3, 5)
     private static var nextSeed: UInt32 = 3
     private let seed: UInt32
 
@@ -119,8 +133,9 @@ private final class RiverSimulation {
 
     // MARK: Layout
 
-    func layout(size newSize: CGSize) {
-        guard newSize.width > 0, abs(newSize.width - size.width) >= 2 || newSize.height != size.height else { return }
+    func layout(size newSize: CGSize, joinsLandscape: Bool) {
+        guard newSize.width > 0, joinsLandscape != self.joinsLandscape || abs(newSize.width - size.width) >= 2 || newSize.height != size.height else { return }
+        self.joinsLandscape = joinsLandscape
         size = newSize
         let w = Double(size.width), h = Double(size.height)
         geometry = Geometry(
@@ -134,6 +149,18 @@ private final class RiverSimulation {
             gap: h < 50 ? (7, 15) : (4, 10),
             pace: max(0.45, h / 104)
         )
+
+        if joinsLandscape {
+            geometry.scale = 1
+            geometry.pace = w / 530
+            geometry.maxLife = 2
+            geometry.gap = (5, 8)
+            streaks = []
+            creatures = []
+            spawn(head: true)
+            nextSpawn = 0.7
+            return
+        }
 
         var random = SeededRandom(seed: seed)
         let phases = (0..<5).map { _ in random.next() * 6 }
@@ -201,14 +228,20 @@ private final class RiverSimulation {
     /// smaller and fainter. A creature already on the river when it first draws starts part-way across.
     private func spawn(head: Bool) {
         let w = Double(size.width), h = Double(size.height)
-        let kind: Kind = [.bobber, .bobber, .duck, .fish, .fish].randomElement()!
+        let kind: Kind
+        if joinsLandscape {
+            kind = head || (!creatures.contains { $0.kind == .duck } && Bool.random()) ? .duck : .fish
+        } else {
+            kind = [.bobber, .bobber, .duck, .fish, .fish].randomElement()!
+        }
         let upstream = kind == .fish && Bool.random()
         let baseSpeed: Double = switch kind {
         case .bobber: 1
         case .duck: 1.25
         case .fish: upstream ? 1.1 : 1.9
         }
-        let direction = upstream ? -1.0 : 1.0
+        let direction = upstream || (kind == .duck && duckHeadingUpstream) ? -1.0 : 1.0
+        if kind == .duck { duckHeadingUpstream.toggle() }
         let from = direction > 0 ? -30 : w + 30
         let to = direction > 0 ? w + 30 : -30
         let lane = Bool.random() ? geometry.lanes.0 : geometry.lanes.1
@@ -237,7 +270,13 @@ private final class RiverSimulation {
             // Bursts and glides: each stretch of the crossing at its own speed.
             creature.bursts = (0..<14).map { _ in between(0.55, 1.6) }
         }
-        if head { creature.x = from + (to - from) * between(0.15, 0.55) }
+        if joinsLandscape {
+            // The outside lane carries floating objects past the right side of the prompt.
+            creature.y = kind == .fish ? between(-0.6, 0.55) : between(0.57, 0.72)
+        }
+        if head {
+            creature.x = joinsLandscape ? w * (direction > 0 ? 0.32 : 0.74) : from + (to - from) * between(0.15, 0.55)
+        }
         creatures.append(creature)
     }
 
@@ -249,6 +288,18 @@ private final class RiverSimulation {
         lastTime = time
         current += (target - current) * min(1, dt * 5)
 
+        if joinsLandscape {
+            bobberTime += dt
+            let progress = bobberTime / bobber.duration
+            if !bobber.inspected && (0.16...0.39).contains(progress) {
+                inviteNearestFish()
+            }
+            if progress >= 1 {
+                bobber = FloatingBobber()
+                bobberTime = -between(10, 21)
+            }
+        }
+        flowTime += dt * current
         foamOffset += geometry.speed.low * 0.35 * dt * current
         for i in streaks.indices {
             streaks[i].elapsed += dt * current
@@ -259,6 +310,15 @@ private final class RiverSimulation {
             var creature = creatures[i]
             // Fish heading upstream work harder as the current picks up; everything else keeps its own pace.
             creature.ownTime += dt * (creature.upstream ? 1 + (current - 1) * 0.3 : 1)
+            if let visit = creature.visit {
+                if bobberTime < visit.began + visit.duration {
+                    creatures[i] = creature
+                    continue
+                }
+                creature.x = visit.end * size.width
+                creature.stroke = nil
+                creature.visit = nil
+            }
             if creature.upstream {
                 swimUpstream(&creature, dt: dt)
             } else {
@@ -267,7 +327,11 @@ private final class RiverSimulation {
                     let progress = (creature.x - creature.from) / (creature.to - creature.from)
                     speed *= creature.bursts[min(13, max(0, Int(progress * 14)))]
                 }
-                // Carried along, so it travels faster when the current picks up.
+                if creature.kind == .duck {
+                    // Ducks paddle steadily against the current, with a small surge per stroke.
+                    speed *= 1 + 0.18 * sin(2 * .pi * creature.ownTime / creature.cycle)
+                    if creature.direction < 0 { speed *= 0.82 / current }
+                }
                 creature.x += creature.direction * speed * dt * current
             }
             creatures[i] = creature
@@ -311,9 +375,13 @@ private final class RiverSimulation {
 
     func draw(in context: inout GraphicsContext, focused: Bool) {
         let w = Double(size.width), h = Double(size.height)
+        if joinsLandscape {
+            drawLandscape(in: &context, width: w, height: h)
+            return
+        }
         context.fill(shallowPath, with: .color(focused ? Theme.accent : Theme.shallow))
         context.fill(waterPath, with: .linearGradient(
-            Gradient(stops: [.init(color: Theme.water, location: 0), .init(color: Theme.waterDeep, location: 0.5), .init(color: Theme.water, location: 1)]),
+            Gradient(colors: [Theme.water, Theme.waterDeep, Theme.water]),
             startPoint: .zero, endPoint: CGPoint(x: 0, y: h)
         ))
 
@@ -363,6 +431,163 @@ private final class RiverSimulation {
         for creature in creatures { draw(creature, in: context) }
     }
 
+    /// The last bend in Headwaters is 54 points upstream of the painting’s bottom edge.
+    /// Project each lane from the narrow bend into the widening foreground. Distance along
+    /// the channel stays the same for the ripples, swimming strokes and floating objects.
+    private func channel(_ progress: Double, lane: Double) -> CGPoint {
+        let distance = progress * (0.56 + 0.44 * progress)
+        let y = 20 + distance * (size.height - 20)
+        let bend = (y - 20) / 54
+        let centre = 0.35 + 0.22 * bend * bend / (0.6 + bend * bend)
+        let halfWidth = 0.115 + 0.37 * bend
+        return CGPoint(x: size.width * (centre + lane * halfWidth), y: y)
+    }
+
+    private func drawLandscape(in context: inout GraphicsContext, width w: Double, height h: Double) {
+        // Fade into the illustration before its bottom edge, with no crosswise shoreline.
+        let foreground = Path(CGRect(x: 0, y: 46, width: w, height: h - 46))
+        context.fill(foreground, with: .linearGradient(
+            Gradient(stops: [
+                .init(color: Theme.water.opacity(0), location: 0),
+                .init(color: Theme.water, location: 0.78),
+                .init(color: Theme.waterDeep, location: 1)
+            ]), startPoint: CGPoint(x: 0, y: 46), endPoint: CGPoint(x: 0, y: 74)
+        ))
+
+        let nearWater = Path(CGRect(x: 0, y: 74, width: w, height: h - 74))
+        context.fill(nearWater, with: .linearGradient(
+            Gradient(colors: [Theme.waterDeep, Theme.petrol]),
+            startPoint: CGPoint(x: 0, y: 74), endPoint: CGPoint(x: 0, y: h)
+        ))
+
+        var random = SeededRandom(seed: seed)
+        for _ in 0..<48 {
+            let lane = random.next() * 1.86 - 0.93
+            let speed = (0.07 + 0.05 * random.next()) * (1 - 0.26 * abs(lane))
+            let t = (flowTime * speed + random.next()).truncatingRemainder(dividingBy: 1)
+            let point = channel(t, lane: lane)
+            let length = (2 + 10 * random.next()) * (0.35 + t)
+            let opacity = (0.15 + 0.32 * random.next()) * min(1, t * 5, (1 - t) * 6)
+            let behindText = point.x < 260 && abs(point.y - (h + 46) / 2) < 13
+            var ripple = Path()
+            ripple.move(to: CGPoint(x: point.x - length, y: point.y))
+            ripple.addQuadCurve(to: CGPoint(x: point.x + length, y: point.y),
+                                control: CGPoint(x: point.x, y: point.y + 1.6 * t))
+            context.stroke(ripple, with: .linearGradient(
+                Gradient(colors: [.clear, .white.opacity(behindText ? opacity * 0.25 : opacity), .clear]),
+                startPoint: CGPoint(x: point.x - length, y: point.y),
+                endPoint: CGPoint(x: point.x + length, y: point.y)
+            ), lineWidth: 0.45 + 0.75 * t)
+        }
+
+        for creature in creatures {
+            if let visit = creature.visit {
+                drawVisit(visit, fish: creature, in: context)
+                continue
+            }
+            let t = creature.x / w
+            guard t > 0, t < 1 else { continue }
+            let lane = creature.y + 0.035 * sin(t * 9 + creature.drift)
+            let point = channel(t, lane: lane)
+            let previous = channel(t - 0.01, lane: lane)
+            let scale = creature.size * (0.32 + 0.93 * t)
+            var layer = context
+            layer.opacity = min(1, min(t, 1 - t) * 7)
+            layer.translateBy(x: point.x, y: point.y)
+            if creature.kind == .fish {
+                layer.rotate(by: .radians(atan2(point.y - previous.y, point.x - previous.x)))
+            }
+            layer.scaleBy(x: creature.direction * scale, y: scale)
+            switch creature.kind {
+            case .duck: drawDuck(creature, in: layer)
+            case .bobber: drawBobber(phase: creature.ownTime / creature.cycle, in: layer)
+            case .fish: drawFish(creature, in: layer)
+            }
+        }
+        if bobberTime >= 0 {
+            let t = bobberTime / bobber.duration
+            let point = bobberPosition(at: bobberTime)
+            let scale = 0.36 + 0.81 * t
+            var layer = context
+            layer.opacity = min(1, min(t, 1 - t) * 8)
+            layer.translateBy(x: point.x, y: point.y)
+            layer.scaleBy(x: scale, y: scale)
+            drawBobber(phase: bobberTime / bobber.cycle, in: layer)
+        }
+    }
+
+    private func fishPosition(_ fish: Creature, at t: Double) -> CGPoint {
+        channel(t, lane: fish.y + 0.035 * sin(t * 9 + fish.drift))
+    }
+
+    private func inviteNearestFish() {
+        let target = bobberPosition(at: bobberTime)
+        var best = 0.44 * size.width
+        var chosen: Int?
+        for i in creatures.indices where creatures[i].kind == .fish {
+            let t = creatures[i].x / size.width
+            guard (0.15...0.83).contains(t) else { continue }
+            let point = fishPosition(creatures[i], at: t)
+            let distance = hypot(point.x - target.x, point.y - target.y)
+            if distance < best {
+                best = distance
+                chosen = i
+            }
+        }
+        guard let i = chosen else { return }
+        let start = creatures[i].x / size.width
+        let end = min(0.9, max(0.1, start + creatures[i].direction * 0.26))
+        creatures[i].visit = Visit(start: start, end: end, began: bobberTime,
+                                   duration: min(4.5, bobber.duration * 0.83 - bobberTime))
+        bobber.inspected = true
+    }
+
+    /// Curl in from the current, slow down beside the float, then peel away on the original heading.
+    private func drawVisit(_ visit: Visit, fish: Creature, in context: GraphicsContext) {
+        let t = (bobberTime - visit.began) / visit.duration
+        let start = fishPosition(fish, at: visit.start)
+        let end = fishPosition(fish, at: visit.end)
+        let sign = fish.direction
+        func point(_ u: Double) -> CGPoint {
+            let float = bobberPosition(at: visit.began + u * visit.duration)
+            let angle = sign * (u - 0.55) * 4.5
+            let near = CGPoint(x: float.x + 18 * sin(angle), y: float.y + 9 * cos(angle))
+            let inbound = u < 0.55
+            let progress = inbound ? u / 0.55 : (1 - u) / 0.45
+            let blend = progress * progress * (3 - 2 * progress)
+            let base = inbound ? start : end
+            let tangent = fishPosition(fish, at: inbound ? visit.start + 0.06 * sign : visit.end - 0.06 * sign)
+            let lead = 3 * progress * (1 - progress) * (1 - progress)
+            return CGPoint(x: base.x + (near.x - base.x) * blend + (tangent.x - base.x) * lead,
+                           y: base.y + (near.y - base.y) * blend + (tangent.y - base.y) * lead)
+        }
+        let here = point(t)
+        let before = point(t - 0.002)
+        let after = point(t + 0.002)
+        var layer = context
+        layer.translateBy(x: here.x, y: here.y)
+        layer.rotate(by: .radians(atan2(after.y - before.y, after.x - before.x)))
+        let depth = (visit.start + (visit.end - visit.start) * t)
+        let scale = fish.size * (0.32 + 0.93 * depth) + 0.26 * sin(.pi * t)
+        layer.scaleBy(x: scale, y: scale)
+        drawFish(fish, in: layer)
+    }
+
+    private struct FloatingBobber {
+        let duration = between(10, 14)
+        let cycle = between(4.8, 6.5)
+        let lane = between(0.12, 0.48)
+        let phase = between(0, 2 * .pi)
+        var inspected = false
+    }
+
+    /// Fish follow the same drifting point. The foreground current clears the search prompt.
+    private func bobberPosition(at time: Double) -> CGPoint {
+        let t = time / bobber.duration
+        let lane = bobber.lane + (0.53 - bobber.lane) * t + 0.035 * sin(8 * t + bobber.phase)
+        return channel(t, lane: lane)
+    }
+
     private func wanderY(_ creature: Creature, at x: Double) -> Double {
         guard let wander = creature.wander else {
             return creature.y + creature.drift * (x - creature.from) / (creature.to - creature.from)
@@ -381,20 +606,24 @@ private final class RiverSimulation {
         }
         layer.scaleBy(x: creature.direction * creature.size, y: creature.size)
         switch creature.kind {
-        case .bobber: drawBobber(creature, in: layer)
+        case .bobber: drawBobber(phase: creature.ownTime / creature.cycle, in: layer)
         case .duck: drawDuck(creature, in: layer)
         case .fish: drawFish(creature, in: layer)
         }
     }
 
-    /// Bobbers rock on the current; now and then a bite taps them, pulls them under, and they pop back up. The body
-    /// is drawn twice, clipped at the waterline: solid above, faint below, so the red cap really goes under.
-    private func drawBobber(_ creature: Creature, in context: GraphicsContext) {
-        let t = creature.ownTime.truncatingRemainder(dividingBy: creature.cycle) / creature.cycle
-        let motion = keyframe([
+    private func bobberMotion(_ t: Double) -> [Double] {
+        keyframe([
             [0, 0, -4], [0.3, 0.4, 4], [0.6, 0, -4], [0.68, 0, -2], [0.7, 1.4, 0], [0.73, 0, -1], [0.76, 6.5, 2],
             [0.81, 5.8, -1], [0.855, -2, -3], [0.9, 0.9, 2], [0.94, -0.4, -3], [1, 0, -4],
         ], at: t)
+    }
+
+    /// Bobbers rock on the current; now and then a bite taps them, pulls them under, and they pop back up. The body
+    /// is drawn twice, clipped at the waterline: solid above, faint below, so the red cap really goes under.
+    private func drawBobber(phase: Double, in context: GraphicsContext) {
+        let t = phase.truncatingRemainder(dividingBy: 1)
+        let motion = bobberMotion(t)
         let wake = keyframe([[0, 1, 0.28], [0.73, 1, 0.28], [0.78, 1.35, 0.55], [0.9, 1.9, 0], [0.92, 1, 0], [1, 1, 0.28]], at: t)
 
         func body(_ context: GraphicsContext) {

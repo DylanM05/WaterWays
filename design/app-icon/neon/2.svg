@@ -1,0 +1,237 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep Canadian night-water radial background -->
+    <radialGradient id="nightBg" cx="512" cy="470" r="690" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D434E"/>
+      <stop offset="44%" stop-color="#092A33"/>
+      <stop offset="82%" stop-color="#06191F"/>
+      <stop offset="100%" stop-color="#041014"/>
+    </radialGradient>
+
+    <!-- Soft luminous glacial glow behind the leap -->
+    <radialGradient id="eddyGlow" cx="512" cy="496" r="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#45C4CC" stop-opacity="0.24"/>
+      <stop offset="56%" stop-color="#0B7F8C" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#06171C" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Trout upper dorsal back: rich glacial teal -->
+    <linearGradient id="troutBack" x1="0.12" y1="0.12" x2="0.88" y2="0.78">
+      <stop offset="0%" stop-color="#45C4CC"/>
+      <stop offset="38%" stop-color="#0B7F8C"/>
+      <stop offset="78%" stop-color="#075761"/>
+      <stop offset="100%" stop-color="#073F48"/>
+    </linearGradient>
+
+    <!-- Metallic teal head sheen -->
+    <linearGradient id="troutHead" x1="0.2" y1="0.1" x2="0.9" y2="0.9">
+      <stop offset="0%" stop-color="#45C4CC"/>
+      <stop offset="48%" stop-color="#0B7F8C"/>
+      <stop offset="100%" stop-color="#074A54"/>
+    </linearGradient>
+
+    <!-- Pearlescent silver-cream belly -->
+    <linearGradient id="troutBelly" x1="0.2" y1="0.15" x2="0.85" y2="0.9">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#F2F6F6"/>
+      <stop offset="100%" stop-color="#B5DCDF"/>
+    </linearGradient>
+
+    <!-- Rainbow/brook lateral stripe (tapered behind gill) -->
+    <linearGradient id="lateralStripe" x1="0.1" y1="0.75" x2="0.92" y2="0.25">
+      <stop offset="0%" stop-color="#E8A562"/>
+      <stop offset="32%" stop-color="#DC4E3C"/>
+      <stop offset="68%" stop-color="#C8322B"/>
+      <stop offset="100%" stop-color="#E8A562"/>
+    </linearGradient>
+
+    <!-- Subtle rosy gill-cheek blush -->
+    <radialGradient id="cheekBlush" cx="702" cy="404" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D94B3E" stop-opacity="0.72"/>
+      <stop offset="65%" stop-color="#E8A562" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0B7F8C" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Dorsal & tail fin gradient -->
+    <linearGradient id="finTeal" x1="0.2" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#45C4CC"/>
+      <stop offset="50%" stop-color="#0B7F8C"/>
+      <stop offset="100%" stop-color="#06454E"/>
+    </linearGradient>
+
+    <!-- Warm amber pectoral & pelvic fins -->
+    <linearGradient id="finAmber" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
+      <stop offset="0%" stop-color="#F2C080"/>
+      <stop offset="48%" stop-color="#E8A562"/>
+      <stop offset="100%" stop-color="#B4691C"/>
+    </linearGradient>
+
+    <!-- Cresting river wave body -->
+    <linearGradient id="waveBody" x1="0.08" y1="0.55" x2="0.92" y2="0.28">
+      <stop offset="0%" stop-color="#074B55"/>
+      <stop offset="32%" stop-color="#0B7F8C"/>
+      <stop offset="68%" stop-color="#2BB0BA"/>
+      <stop offset="100%" stop-color="#45C4CC"/>
+    </linearGradient>
+
+    <!-- Whitewater foam curl along the crest -->
+    <linearGradient id="waveFoam" x1="0.1" y1="0.7" x2="0.95" y2="0.18">
+      <stop offset="0%" stop-color="#45C4CC" stop-opacity="0.1"/>
+      <stop offset="38%" stop-color="#B5DCDF" stop-opacity="0.92"/>
+      <stop offset="76%" stop-color="#F2F6F6" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1"/>
+    </linearGradient>
+
+    <!-- Exact muscular leaping trout body clip -->
+    <clipPath id="troutBodyClip">
+      <path d="M 840 474
+               C 818 378 730 272 606 222
+               C 476 170 342 214 270 330
+               C 236 386 226 446 232 508
+               L 294 536
+               C 316 468 364 416 436 392
+               C 518 364 612 384 686 446
+               C 716 472 746 502 786 534
+               C 800 526 802 512 764 494
+               C 796 496 828 492 840 474 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed opaque night-water canvas -->
+  <rect width="1024" height="1024" fill="url(#nightBg)"/>
+  <rect width="1024" height="1024" fill="url(#eddyGlow)"/>
+
+  <!-- Dorsal fin (classic proud rounded salmonid silhouette) -->
+  <path d="M 556 210 C 534 152 480 124 422 128 C 380 132 352 162 346 206 C 358 220 368 234 374 250 Z" fill="url(#finTeal)"/>
+  <path d="M 544 204 C 520 152 472 130 422 134" fill="none" stroke="#E8A562" stroke-width="7" stroke-linecap="round" opacity="0.85"/>
+  <path d="M 498 206 L 460 144 M 456 214 L 412 148 M 414 228 L 376 172" fill="none" stroke="#06171C" stroke-width="5" stroke-linecap="round" opacity="0.32"/>
+
+  <!-- Signature trout adipose fin -->
+  <path d="M 304 290 C 272 284 252 306 262 344 L 288 318 Z" fill="#0B7F8C"/>
+  <path d="M 300 291 C 276 288 262 304 264 334" fill="none" stroke="#E8A562" stroke-width="5" stroke-linecap="round" opacity="0.78"/>
+
+  <!-- Pelvic fin on inner belly arch -->
+  <path d="M 418 394 C 378 418 350 456 350 496 C 376 488 400 464 418 434 Z" fill="url(#finAmber)"/>
+  <path d="M 356 490 C 376 482 396 462 412 436" fill="none" stroke="#F2F6F6" stroke-width="5" stroke-linecap="round" opacity="0.8"/>
+
+  <!-- Broad energetic forked trout tail fin -->
+  <path d="M 240 492
+           C 192 518 144 550 120 586
+           C 156 606 194 618 220 626
+           C 232 654 256 690 294 714
+           C 314 664 314 602 296 524 Z" fill="url(#finTeal)"/>
+  <path d="M 130 584 C 164 600 196 610 222 618 C 236 648 258 682 288 704" fill="none" stroke="#E8A562" stroke-width="7" stroke-linecap="round" opacity="0.78"/>
+  <path d="M 250 518 L 158 576 M 266 534 L 214 608 M 282 548 L 274 676" fill="none" stroke="#06171C" stroke-width="5" stroke-linecap="round" opacity="0.32"/>
+
+  <!-- Main muscular trout body -->
+  <path d="M 840 474
+           C 818 378 730 272 606 222
+           C 476 170 342 214 270 330
+           C 236 386 226 446 232 508
+           L 294 536
+           C 316 468 364 416 436 392
+           C 518 364 612 384 686 446
+           C 716 472 746 502 786 534
+           C 800 526 802 512 764 494
+           C 796 496 828 492 840 474 Z" fill="url(#troutBelly)"/>
+
+  <!-- Interior trout markings clipped strictly to body -->
+  <g clip-path="url(#troutBodyClip)">
+    <!-- Rich glacial-teal dorsal back -->
+    <path d="M 862 492
+             C 832 368 726 244 590 198
+             C 452 152 316 202 242 336
+             C 214 388 210 462 220 524
+             L 264 536
+             C 282 440 334 366 426 330
+             C 528 290 644 314 736 406
+             C 782 452 820 480 862 492 Z" fill="url(#troutBack)"/>
+
+    <!-- Vibrant rainbow/brook lateral band strictly on the flank behind the gill -->
+    <path d="M 672 346
+             C 590 294 490 278 400 314
+             C 324 344 278 418 252 522
+             L 278 534
+             C 306 438 356 380 434 358
+             C 516 334 600 352 666 412 Z" fill="url(#lateralStripe)"/>
+
+    <!-- Clean metallic head plate (sits seamlessly in front of the lateral band) -->
+    <path d="M 692 276
+             C 656 324 644 382 652 438
+             L 794 548
+             L 864 480
+             C 834 366 764 294 692 276 Z" fill="url(#troutHead)"/>
+
+    <!-- Lower metallic silver-white jaw & cheek transition -->
+    <path d="M 652 434
+             C 690 426 736 444 786 472
+             L 852 484
+             L 786 550
+             L 660 466 Z" fill="url(#troutBelly)"/>
+
+    <!-- Warm subtle rosy trout cheek blush on operculum -->
+    <circle cx="702" cy="404" r="46" fill="url(#cheekBlush)"/>
+
+    <!-- Sunlit highlight tracing upper dorsal ridge cleanly behind the head -->
+    <path d="M 672 268 C 606 232 536 218 474 218 C 378 214 302 278 258 394" fill="none" stroke="#B5DCDF" stroke-width="11" stroke-linecap="round" opacity="0.5"/>
+    <!-- Subtle glossy highlight on forehead -->
+    <path d="M 796 404 C 772 356 740 318 706 292" fill="none" stroke="#B5DCDF" stroke-width="8" stroke-linecap="round" opacity="0.46"/>
+
+    <!-- Bold deliberate trout spots along upper teal back -->
+    <ellipse cx="628" cy="272" rx="14" ry="8" transform="rotate(28 628 272)" fill="#06171C" opacity="0.68"/>
+    <ellipse cx="562" cy="244" rx="15" ry="8" transform="rotate(14 562 244)" fill="#06171C" opacity="0.68"/>
+    <ellipse cx="494" cy="232" rx="15" ry="8" transform="rotate(0 494 232)" fill="#06171C" opacity="0.68"/>
+    <ellipse cx="424" cy="242" rx="14" ry="8" transform="rotate(-18 424 242)" fill="#06171C" opacity="0.68"/>
+    <ellipse cx="362" cy="276" rx="13" ry="7.5" transform="rotate(-38 362 276)" fill="#06171C" opacity="0.68"/>
+    <ellipse cx="312" cy="330" rx="12" ry="7" transform="rotate(-56 312 330)" fill="#06171C" opacity="0.68"/>
+    <ellipse cx="276" cy="396" rx="11" ry="6.5" transform="rotate(-70 276 396)" fill="#06171C" opacity="0.68"/>
+
+    <!-- Golden brook-trout halo flecks just above the lateral stripe -->
+    <circle cx="584" cy="288" r="7.5" fill="#E3AE12" opacity="0.9"/>
+    <circle cx="516" cy="272" r="8" fill="#E3AE12" opacity="0.9"/>
+    <circle cx="446" cy="280" r="8" fill="#E3AE12" opacity="0.9"/>
+    <circle cx="384" cy="312" r="7.5" fill="#E3AE12" opacity="0.9"/>
+    <circle cx="334" cy="364" r="7" fill="#E3AE12" opacity="0.9"/>
+
+    <!-- Sculptural curved gill plate (operculum) -->
+    <path d="M 692 284 C 656 328 642 384 652 436" fill="none" stroke="#06171C" stroke-width="10" stroke-linecap="round" opacity="0.62"/>
+    <path d="M 702 290 C 668 332 654 384 662 432" fill="none" stroke="#B5DCDF" stroke-width="5" stroke-linecap="round" opacity="0.65"/>
+
+    <!-- Predatory jaw & dark inner mouth accent -->
+    <path d="M 738 474 C 770 486 804 488 836 476" fill="none" stroke="#06171C" stroke-width="9" stroke-linecap="round" opacity="0.72"/>
+  </g>
+
+  <!-- Sculptural warm-amber pectoral fin overlapping lower gill -->
+  <path d="M 632 414 C 578 438 542 484 532 536 C 576 528 622 498 652 448 Z" fill="url(#finAmber)"/>
+  <path d="M 538 528 C 574 518 614 492 644 448" fill="none" stroke="#F2F6F6" stroke-width="6" stroke-linecap="round" opacity="0.88"/>
+
+  <!-- Sleek proud trout eye -->
+  <circle cx="754" cy="414" r="21" fill="#06171C"/>
+  <circle cx="754" cy="414" r="17" fill="#E3AE12"/>
+  <circle cx="755" cy="415" r="11" fill="#06171C"/>
+  <circle cx="749" cy="409" r="4.5" fill="#FFFFFF"/>
+
+  <!-- Bold cresting glacial river wave surging beneath the leaping trout -->
+  <path d="M 136 660
+           C 200 814 378 898 570 874
+           C 742 852 868 738 894 584
+           C 844 656 752 718 634 744
+           C 464 782 288 742 164 644
+           C 148 634 130 644 136 660 Z" fill="url(#waveBody)"/>
+
+  <!-- Bright whitewater crest ribbon sweeping cleanly up to the curl tip -->
+  <path d="M 196 676
+           C 320 770 492 802 648 758
+           C 752 728 836 664 894 584
+           C 854 696 750 784 614 812
+           C 456 844 294 794 196 676 Z" fill="url(#waveFoam)"/>
+
+  <!-- Integrated river swirl highlight inside the wave swell -->
+  <path d="M 288 784 C 424 846 606 844 742 758" fill="none" stroke="#074B55" stroke-width="11" stroke-linecap="round" opacity="0.52"/>
+  <path d="M 358 662 C 474 708 618 696 734 624" fill="none" stroke="#45C4CC" stroke-width="13" stroke-linecap="round" opacity="0.88"/>
+
+  <!-- Crisp flying water spray droplets arcing off the leap -->
+  <path d="M 152 464 C 138 490 148 512 166 508 C 184 504 186 484 152 464 Z" fill="#B5DCDF"/>
+  <path d="M 868 504 C 864 528 880 544 896 534 C 910 524 902 504 868 504 Z" fill="#F2F6F6"/>
+  <circle cx="816" cy="574" r="13" fill="#B5DCDF"/>
+</svg>

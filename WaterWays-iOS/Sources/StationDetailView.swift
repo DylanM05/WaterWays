@@ -9,6 +9,7 @@ struct StationDetailView: View {
     @AppStorage("nativeDefaultStationTab") private var defaultStationTab = "water"
     let station: RiverStation
     @State private var selectedTab: StationDataTab = .water
+    @State private var didSetDefaultTab = false
     @State private var isAuthPresented = false
     @State private var showSubscriptionPrompt = false
     @State private var favoriteError: String?
@@ -23,12 +24,18 @@ struct StationDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                Text(shown.displayName)
+                    .font(.display(26, relativeTo: .title1))
+                    .tracking(-0.5)
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 if !alerts.isEmpty {
                     WeatherAlertBanner(alerts: alerts)
                 }
                 SegmentedPills(options: StationDataTab.allCases.map { ($0, $0.title) }, selection: $selectedTab, fill: true)
                 switch selectedTab {
-                case .water: WaterTab(station: shown, refreshToken: refreshToken)
+                case .water: WaterTab(station: shown, refreshToken: refreshToken) { selectedTab = .history }
                 case .weather: StationWeatherTab(station: shown, refreshToken: refreshToken)
                 case .history: StationHistoryTab(station: shown, refreshToken: refreshToken)
                 case .map: StationMapView(station: shown)
@@ -42,25 +49,29 @@ struct StationDetailView: View {
         .navigationTitle(shown.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            guard !didSetDefaultTab else { return }
             selectedTab = StationDataTab(setting: defaultStationTab)
+            didSetDefaultTab = true
         }
         .refreshable { refreshToken += 1 }
         // Safety information, so it's shown to everyone; a failed check just shows no banner.
         .task(id: refreshToken) { alerts = (try? await APIClient.weatherAlerts(stationID: station.stationID)) ?? [] }
         .task {
-            guard station.latitude == nil || station.province.isEmpty else { return }
+            guard station.latitude == nil || station.longitude == nil || station.province.isEmpty else { return }
             details = try? await APIClient.coordinates(stationID: station.stationID)
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(shown.displayName)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
+                HStack(spacing: 6) {
+                    Image(systemName: "water.waves").foregroundStyle(Theme.accent)
                     Text(station.stationID)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Theme.ink3)
+                        .font(.number(16, relativeTo: .headline))
+                        .foregroundStyle(Theme.ink)
+                    if !shown.province.isEmpty {
+                        Text(Province.all.first { $0.name == shown.province }?.code ?? shown.province)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.ink2)
+                    }
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -125,44 +136,62 @@ enum StationDataTab: String, CaseIterable, Identifiable {
     }
 }
 
-struct StationMetricCard: View {
-    let title: String
-    let value: String
-    let icon: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.headline).foregroundStyle(.primary)
-        }
-        .padding(13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cardBackground(cornerRadius: 13)
-    }
-}
-
 struct StationMapView: View {
     let station: RiverStation
+    @State private var position: MapCameraPosition = .automatic
 
     var body: some View {
-        Group {
-            if let latitude = station.latitude.flatMap(Double.init),
-               let longitude = station.longitude.flatMap(Double.init) {
-                Map(initialPosition: .region(MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
-                    span: MKCoordinateSpan(latitudeDelta: 0.08, longitudeDelta: 0.08)
-                ))) {
-                    Marker(station.displayName, coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
+        if let latitude = station.latitude.flatMap(Double.init),
+           let longitude = station.longitude.flatMap(Double.init),
+           CLLocationCoordinate2DIsValid(.init(latitude: latitude, longitude: longitude)) {
+            let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+            let region = MKCoordinateRegion(center: coordinate, span: .init(latitudeDelta: 0.08, longitudeDelta: 0.08))
+            VStack(alignment: .leading, spacing: 12) {
+                Map(position: $position) {
+                    Marker(station.displayName, systemImage: "water.waves", coordinate: coordinate)
                         .tint(Theme.accent)
                 }
+                .onAppear { position = .region(region) }
                 .mapControls { MapCompass(); MapScaleView() }
-            } else {
-                ContentUnavailableView("Location unavailable", systemImage: "map")
+                .overlay(alignment: .bottomTrailing) {
+                    Button { position = .region(region) } label: {
+                        Image(systemName: "scope")
+                            .font(.title3.bold())
+                            .frame(width: 46, height: 46)
+                            .background(.regularMaterial, in: Circle())
+                    }
+                    .accessibilityLabel("Center on station")
+                    .padding(14)
+                }
+                .frame(height: 360)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Station coordinates")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.ink2)
+                    Text(String(format: "%.5f, %.5f", latitude, longitude))
+                        .font(.number(18, relativeTo: .headline))
+                        .foregroundStyle(Theme.ink)
+                        .textSelection(.enabled)
+                }
+                Button {
+                    let item: MKMapItem
+                    if #available(iOS 26, *) {
+                        item = MKMapItem(location: CLLocation(latitude: latitude, longitude: longitude), address: nil)
+                    } else {
+                        item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
+                    }
+                    item.name = station.displayName
+                    item.openInMaps()
+                } label: {
+                    Label("Open in Maps", systemImage: "map")
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
             }
+        } else {
+            ContentUnavailableView("Location unavailable", systemImage: "map", description: Text("No coordinates are available for this station."))
         }
-        .frame(height: 440)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.line))
     }
 }
 
@@ -217,6 +246,7 @@ struct WeatherAlertBanner: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                .themedList()
                 .navigationTitle("Weather alerts")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

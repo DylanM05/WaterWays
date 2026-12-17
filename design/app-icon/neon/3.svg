@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep Canadian valley pine-teal backdrop -->
+    <linearGradient id="valleyBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#051F26"/>
+      <stop offset="50%" stop-color="#073740"/>
+      <stop offset="100%" stop-color="#051C22"/>
+    </linearGradient>
+
+    <!-- Sculpted valley bank contour shelf -->
+    <linearGradient id="bankShelf" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#084D57"/>
+      <stop offset="100%" stop-color="#06343C"/>
+    </linearGradient>
+
+    <!-- Main glacial-teal river water -->
+    <linearGradient id="riverGlacial" x1="0.82" y1="0" x2="0.18" y2="1">
+      <stop offset="0%" stop-color="#22A8B3"/>
+      <stop offset="50%" stop-color="#45C4CC"/>
+      <stop offset="100%" stop-color="#1996A2"/>
+    </linearGradient>
+
+    <!-- Luminous inner glacial swift-water channel -->
+    <linearGradient id="riverCore" x1="0.82" y1="0" x2="0.18" y2="1">
+      <stop offset="0%" stop-color="#B5DCDF"/>
+      <stop offset="50%" stop-color="#D7EFF1"/>
+      <stop offset="100%" stop-color="#8BD3D9"/>
+    </linearGradient>
+
+    <!-- Classic crimson canoe hull -->
+    <linearGradient id="canoeHull" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#EC5249"/>
+      <stop offset="48%" stop-color="#C8322B"/>
+      <stop offset="100%" stop-color="#8D1C17"/>
+    </linearGradient>
+
+    <!-- Rich cedar cockpit interior -->
+    <linearGradient id="cedarInside" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#69350B"/>
+      <stop offset="50%" stop-color="#9A5517"/>
+      <stop offset="100%" stop-color="#5B2C07"/>
+    </linearGradient>
+
+    <!-- Warm cedar gunwale, thwarts & paddle -->
+    <linearGradient id="woodTrim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F6CB87"/>
+      <stop offset="55%" stop-color="#E8A562"/>
+      <stop offset="100%" stop-color="#B4691C"/>
+    </linearGradient>
+
+    <!-- Curved whitewater V-wake fade -->
+    <linearGradient id="wakeFade" x1="1" y1="0.5" x2="0" y2="0.5">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="55%" stop-color="#F2F6F6" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#B5DCDF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed opaque valley background -->
+  <rect width="1024" height="1024" fill="url(#valleyBg)"/>
+
+  <!-- Broad outer topographic valley contour shelf -->
+  <path d="M 380 -60
+           C 280 40, -10 104, -10 312
+           C -10 536, 308 618, 308 712
+           C 308 806, 48 892, -110 1084
+           L 644 1084
+           C 744 984, 1034 920, 1034 712
+           C 1034 488, 716 406, 716 312
+           C 716 218, 976 132, 1134 -60 Z" fill="#062B33"/>
+
+  <!-- Inner sculpted valley contour shelf (buttery smooth, zero kinks) -->
+  <path d="M 480 -60
+           C 380 40, 74 104, 74 312
+           C 74 524, 396 606, 396 712
+           C 396 818, 128 892, -30 1084
+           L 544 1084
+           C 644 984, 950 920, 950 712
+           C 950 500, 628 418, 628 312
+           C 628 206, 896 132, 1054 -60 Z" fill="url(#bankShelf)"/>
+
+  <!-- River outer shallow teal bank rim (explicit smooth shorelines) -->
+  <path d="M 616 -60
+           C 496 80, 174 116, 174 312
+           C 174 508, 512 586, 512 712
+           C 512 838, 224 912, 92 1084
+           L 408 1084
+           C 528 944, 850 908, 850 712
+           C 850 516, 512 438, 512 312
+           C 512 186, 800 112, 932 -60 Z" fill="#0B7F8C"/>
+
+  <!-- Main sweeping glacial-cyan river channel -->
+  <path d="M 656 -60
+           C 538 80, 212 126, 212 312
+           C 212 496, 550 572, 550 712
+           C 550 850, 266 916, 134 1084
+           L 368 1084
+           C 486 944, 812 898, 812 712
+           C 812 528, 474 452, 474 312
+           C 474 174, 758 108, 890 -60 Z" fill="url(#riverGlacial)"/>
+
+  <!-- Luminous swift-water inner glacial core -->
+  <path d="M 724 -60
+           C 608 82, 282 148, 282 312
+           C 282 474, 616 544, 616 712
+           C 616 876, 336 922, 206 1084
+           L 300 1084
+           C 416 942, 742 876, 742 712
+           C 742 550, 408 480, 408 312
+           C 408 148, 688 102, 818 -60 Z" fill="url(#riverCore)" opacity="0.82"/>
+
+  <!-- Silky whitewater current streamlines tracing the bend -->
+  <path d="M 696 36 C 578 134, 344 188, 344 312 C 344 398, 412 448, 488 492" fill="none" stroke="#F2F6F6" stroke-width="13" stroke-linecap="round" opacity="0.65"/>
+  <path d="M 256 266 C 244 346, 274 420, 348 474" fill="none" stroke="#B5DCDF" stroke-width="10" stroke-linecap="round" opacity="0.72"/>
+  <path d="M 536 532 C 612 576, 680 626, 680 712 C 680 836, 446 890, 328 988" fill="none" stroke="#F2F6F6" stroke-width="13" stroke-linecap="round" opacity="0.65"/>
+  <path d="M 768 758 C 780 678, 750 604, 676 550" fill="none" stroke="#B5DCDF" stroke-width="10" stroke-linecap="round" opacity="0.72"/>
+
+  <!-- Hero Canadian Canoe gliding cleanly through the central channel at (512, 512) -->
+  <g transform="translate(512 512) rotate(36) scale(1.07)">
+    <!-- Graceful curved bow V-wake sweeping smoothly into the current -->
+    <path d="M 192 0
+             C 112 -24, -18 -56, -214 -102
+             C -94 -46, 48 -14, 152 0
+             C 48 14, -94 46, -214 102
+             C -18 56, 112 24, 192 0 Z" fill="url(#wakeFade)"/>
+
+    <!-- Soft curved stern wake trails -->
+    <path d="M -154 -26 C -192 -38, -228 -52, -258 -68" fill="none" stroke="#F2F6F6" stroke-width="9" stroke-linecap="round" opacity="0.56"/>
+    <path d="M -154 26 C -192 38, -228 52, -258 68" fill="none" stroke="#F2F6F6" stroke-width="9" stroke-linecap="round" opacity="0.56"/>
+
+    <!-- Soft floating shadow beneath canoe hull -->
+    <path d="M -184 16 C -122 -48, 122 -48, 184 16 C 122 80, -122 80, -184 16 Z" fill="#062930" opacity="0.32"/>
+
+    <!-- Classic wooden paddle dipping cleanly into open turquoise water with crisp swirl -->
+    <g transform="translate(32 8) rotate(42)">
+      <ellipse cx="122" cy="0" rx="29" ry="17" fill="none" stroke="#F2F6F6" stroke-width="8" opacity="0.9"/>
+      <path d="M 76 -7 C 96 -20, 136 -21, 152 0 C 136 21, 96 20, 76 7 Z" fill="url(#woodTrim)"/>
+      <rect x="-24" y="-6" width="110" height="12" rx="6" fill="#F6CB87"/>
+      <rect x="-30" y="-16" width="10" height="32" rx="5" fill="#B4691C"/>
+    </g>
+
+    <!-- Bold crimson-red pointed canoe hull -->
+    <path d="M -188 0 C -124 -68, 124 -68, 188 0 C 124 68, -124 68, -188 0 Z" fill="url(#canoeHull)"/>
+
+    <!-- Sunlit highlight rim along upper red hull -->
+    <path d="M -158 -10 C -100 -56, 100 -56, 158 -10" fill="none" stroke="#FFA098" stroke-width="6" stroke-linecap="round" opacity="0.56"/>
+
+    <!-- Warm cedar gunwale trim -->
+    <path d="M -154 0 C -102 -45, 102 -45, 154 0 C 102 45, -102 45, -154 0 Z" fill="none" stroke="url(#woodTrim)" stroke-width="11"/>
+
+    <!-- Deep cedar cockpit interior -->
+    <path d="M -146 0 C -96 -39, 96 -39, 146 0 C 96 39, -96 39, -146 0 Z" fill="url(#cedarInside)"/>
+
+    <!-- Bow & stern triangular wooden decks -->
+    <path d="M 106 -19 C 126 -13, 140 -6, 152 0 C 140 6, 126 13, 106 19 Z" fill="url(#woodTrim)"/>
+    <path d="M -106 -19 C -126 -13, -140 -6, -152 0 C -140 6, -126 13, -106 19 Z" fill="url(#woodTrim)"/>
+
+    <!-- Classic wooden seats and center carrying yoke -->
+    <rect x="-78" y="-32" width="22" height="64" rx="6" fill="url(#woodTrim)"/>
+    <rect x="-7" y="-37" width="14" height="74" rx="5" fill="#F6CB87"/>
+    <rect x="56" y="-32" width="22" height="64" rx="6" fill="url(#woodTrim)"/>
+  </g>
+</svg>

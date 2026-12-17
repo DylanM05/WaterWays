@@ -1,23 +1,25 @@
 import SwiftUI
 import UIKit
 
-/// The v4 palette. Values match the website's --w-* tokens in WaterWays/src/index.css, light then dark.
+/// Light and dark colours shared by the directory, maps and station instruments.
 enum Theme {
-    static let bg = color(0xF2F6F6, 0x06171C)
-    static let surface = color(0xFFFFFF, 0x0D242B)
-    static let sunk = color(0xE8EFEF, 0x133039)
-    static let line = color(0xD9E3E4, 0x1F3E47)
+    static let sky = color(0x98D8E1, 0x082336)
+    static let petrol = Color(uiColor: UIColor(hex: 0x073B49))
+    static let bg = color(0xF2F7F8, 0x061C26)
+    static let surface = color(0xFFFFFF, 0x0D2A37)
+    static let sunk = color(0xE2EEF1, 0x133039)
+    static let line = color(0xD6E5E8, 0x1F3E47)
 
-    static let inkUIColor = uiColor(light: 0x0D2830, dark: 0xE2EFF0)
+    static let inkUIColor = uiColor(light: 0x073143, dark: 0xE2EFF0)
     static let ink = Color(uiColor: inkUIColor)
-    static let ink2 = color(0x4B626A, 0x9DB5BB)
-    static let ink3 = color(0x7D9298, 0x6C878E)
+    static let ink2 = color(0x415F6A, 0x9DB5BB)
+    static let ink3 = color(0x58727E, 0x90AEB8)
 
-    static let accent = color(0x0B7F8C, 0x45C4CC)
+    static let accent = color(0x006D75, 0x65DECF)
     static let accentInk = color(0xFFFFFF, 0x03262B)
-    static let accentSoft = color(0xDAEFF0, 0x113E45)
+    static let accentSoft = color(0xD4F1EE, 0x113E45)
 
-    static let flow = color(0xB4691C, 0xE8A562)
+    static let flow = color(0x995516, 0xE8A562)
     static let flowSoft = color(0xF5E6D4, 0x3A2914)
 
     static let gauge = color(0xC8322B, 0xE8483B)
@@ -67,9 +69,9 @@ private extension UIColor {
 }
 
 extension UIFont {
-    /// Archivo, bundled as one variable font. `width` is the wdth axis (100 normal, 112 is the website's headings).
+    /// Archivo, bundled as one variable font. `width` is the wdth axis (100 normal, 105 for headings).
     /// The size scales with Dynamic Type relative to `style`.
-    static func archivo(size: CGFloat, weight: CGFloat, width: CGFloat = 112, tabular: Bool = false, relativeTo style: UIFont.TextStyle) -> UIFont {
+    static func archivo(size: CGFloat, weight: CGFloat, width: CGFloat = 105, tabular: Bool = false, relativeTo style: UIFont.TextStyle) -> UIFont {
         let weightAxis = 0x7767_6874 // 'wght'
         let widthAxis = 0x7764_7468 // 'wdth'
         var attributes: [UIFontDescriptor.AttributeName: Any] = [
@@ -100,13 +102,13 @@ extension Font {
 }
 
 extension View {
-    /// The v4 card: a surface fill with a hairline border. Apply after the content's own padding.
+    /// A shared surface with a quiet edge. Apply after the content's own padding.
     func cardBackground(cornerRadius: CGFloat = 18) -> some View {
         background(Theme.surface, in: RoundedRectangle(cornerRadius: cornerRadius))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(Theme.line))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(Theme.line, lineWidth: 0.6))
     }
 
-    /// An inset grouped list on the v4 background.
+    /// An inset grouped list on the app background.
     func themedList() -> some View {
         listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)

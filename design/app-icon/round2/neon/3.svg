@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="deepBg" cx="0.54" cy="0.5" r="0.65">
+      <stop offset="0%" stop-color="#0F5866"/>
+      <stop offset="52%" stop-color="#08303A"/>
+      <stop offset="100%" stop-color="#051419"/>
+    </radialGradient>
+    <linearGradient id="troutBack" x1="0.3" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#22A8B5"/>
+      <stop offset="52%" stop-color="#0B7F8C"/>
+      <stop offset="100%" stop-color="#075761"/>
+    </linearGradient>
+    <linearGradient id="troutBelly" x1="0.2" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#EEF7F7"/>
+      <stop offset="100%" stop-color="#A8D6DA"/>
+    </linearGradient>
+    <linearGradient id="rainbowStripe" x1="0" y1="0.5" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#E8A562"/>
+      <stop offset="55%" stop-color="#DC6046"/>
+      <stop offset="100%" stop-color="#C8322B"/>
+    </linearGradient>
+    <linearGradient id="amberFin" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#F2BA72"/>
+      <stop offset="58%" stop-color="#D97B34"/>
+      <stop offset="100%" stop-color="#A34618"/>
+    </linearGradient>
+    <linearGradient id="eyeGold" x1="0.2" y1="0.1" x2="0.8" y2="0.9">
+      <stop offset="0%" stop-color="#FFE36E"/>
+      <stop offset="60%" stop-color="#E3AE12"/>
+      <stop offset="100%" stop-color="#B4691C"/>
+    </linearGradient>
+    <clipPath id="fishBodyClip">
+      <path d="M 244 558 C 296 426 436 300 638 292 C 774 286 878 358 892 444 C 898 480 874 504 832 512 C 858 532 856 566 822 590 C 746 644 614 684 474 676 C 368 670 290 636 244 592 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed deep night-water background -->
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#deepBg)"/>
+
+  <!-- Quiet concentric underwater current rings -->
+  <circle cx="512" cy="512" r="416" fill="none" stroke="#0C414C" stroke-width="18"/>
+  <circle cx="512" cy="512" r="312" fill="none" stroke="#115563" stroke-width="14"/>
+
+  <!-- Sweeping brook-trout dorsal fin -->
+  <path d="M 382 366 C 392 276 462 206 544 196 C 556 248 574 284 600 314 Z" fill="url(#amberFin)" stroke="#06171C" stroke-width="20" stroke-linejoin="round"/>
+  <path d="M 402 332 C 414 268 468 220 532 212" fill="none" stroke="#F2F6F6" stroke-width="14" stroke-linecap="round"/>
+  <path d="M 448 334 L 494 240 M 498 320 L 538 242" fill="none" stroke="#9B4316" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Cute little trout adipose fin near tail -->
+  <path d="M 268 482 C 266 436 296 408 334 416 C 328 446 322 468 310 492 Z" fill="url(#amberFin)" stroke="#06171C" stroke-width="18" stroke-linejoin="round"/>
+
+  <!-- Small rear anal fin -->
+  <path d="M 304 616 C 314 680 356 726 410 726 C 414 692 422 664 436 644 Z" fill="url(#amberFin)" stroke="#06171C" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M 326 642 C 336 680 364 706 396 710" fill="none" stroke="#F2F6F6" stroke-width="11" stroke-linecap="round"/>
+
+  <!-- Bold forked trout tail fin -->
+  <path d="M 266 546 C 216 494 156 440 120 432 C 134 500 156 544 188 578 C 154 616 128 666 120 726 C 166 712 222 658 268 606 Z" fill="url(#amberFin)" stroke="#06171C" stroke-width="20" stroke-linejoin="round"/>
+  <path d="M 142 456 C 174 472 210 504 240 538" fill="none" stroke="#F2F6F6" stroke-width="13" stroke-linecap="round"/>
+  <path d="M 144 698 C 178 682 214 648 244 612" fill="none" stroke="#F2F6F6" stroke-width="13" stroke-linecap="round"/>
+  <path d="M 164 522 L 236 562 M 166 634 L 238 590" fill="none" stroke="#9B4316" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Chunky, charismatic trout body & big expressive face -->
+  <g>
+    <!-- Base teal body -->
+    <path d="M 244 558 C 296 426 436 300 638 292 C 774 286 878 358 892 444 C 898 480 874 504 832 512 C 858 532 856 566 822 590 C 746 644 614 684 474 676 C 368 670 290 636 244 592 Z" fill="url(#troutBack)"/>
+
+    <!-- Clipped internal markings -->
+    <g clip-path="url(#fishBodyClip)">
+      <!-- Pale silver-ice belly -->
+      <path d="M 230 604 C 368 624 550 618 712 560 C 788 534 850 530 886 550 L 840 720 L 230 720 Z" fill="url(#troutBelly)"/>
+
+      <!-- Glowing rainbow/brook coral-amber lateral stripe & rosy cheek -->
+      <path d="M 228 574 C 360 544 486 488 618 468 C 674 460 724 478 742 512 C 668 552 544 592 406 608 C 330 616 268 608 228 594 Z" fill="url(#rainbowStripe)"/>
+
+      <!-- Bright cyan sunlit crest along back & forehead -->
+      <path d="M 332 456 C 430 336 604 284 786 336 C 696 314 550 340 436 422 C 392 454 360 486 336 516 C 322 496 322 474 332 456 Z" fill="#45C4CC"/>
+
+      <!-- Bold graphic dark trout spots along dorsal back -->
+      <g fill="#06171C">
+        <circle cx="546" cy="368" r="18"/>
+        <circle cx="486" cy="408" r="20"/>
+        <circle cx="424" cy="442" r="17"/>
+        <circle cx="548" cy="436" r="15"/>
+        <circle cx="364" cy="492" r="18"/>
+        <circle cx="458" cy="480" r="15"/>
+        <circle cx="312" cy="536" r="14"/>
+      </g>
+
+      <!-- Warm golden brook-trout spots along the coral lateral stripe -->
+      <g fill="#FFE36E">
+        <circle cx="516" cy="542" r="15"/>
+        <circle cx="436" cy="566" r="15"/>
+        <circle cx="356" cy="580" r="13"/>
+      </g>
+
+      <!-- Rosy cheek highlight -->
+      <ellipse cx="644" cy="510" rx="52" ry="34" transform="rotate(-12 644 510)" fill="#F08A5D"/>
+
+      <!-- Bold curved gill plate (operculum) -->
+      <path d="M 594 402 C 562 476 574 562 628 622" fill="none" stroke="#06171C" stroke-width="20" stroke-linecap="round"/>
+      <path d="M 614 422 C 590 482 598 548 638 598" fill="none" stroke="#45C4CC" stroke-width="9" stroke-linecap="round"/>
+
+      <!-- Playful open-smile mouth pocket & coral lip -->
+      <path d="M 730 508 C 780 512 828 510 868 498 L 844 556 C 800 562 758 548 730 508 Z" fill="#06171C"/>
+      <path d="M 758 524 C 790 534 818 534 842 524" fill="none" stroke="#EB6F57" stroke-width="13" stroke-linecap="round"/>
+    </g>
+
+    <!-- Thick crisp dark-ink outer contour -->
+    <path d="M 244 558 C 296 426 436 300 638 292 C 774 286 878 358 892 444 C 898 480 874 504 832 512 C 858 532 856 566 822 590 C 746 644 614 684 474 676 C 368 670 290 636 244 592 Z" fill="none" stroke="#06171C" stroke-width="20" stroke-linejoin="round"/>
+
+    <!-- Cheeky wide smiling trout upper jaw (maxillary) -->
+    <path d="M 696 494 C 748 524 816 524 872 496" fill="none" stroke="#06171C" stroke-width="19" stroke-linecap="round"/>
+    <!-- Tiny nostril dot -->
+    <circle cx="818" cy="404" r="9.5" fill="#06171C"/>
+
+    <!-- Big expressive golden-ringed mascot eye -->
+    <circle cx="712" cy="406" r="56" fill="#06171C"/>
+    <circle cx="712" cy="406" r="44" fill="url(#eyeGold)"/>
+    <circle cx="720" cy="404" r="25" fill="#06171C"/>
+    <circle cx="731" cy="390" r="12" fill="#F2F6F6"/>
+    <circle cx="705" cy="419" r="6" fill="#B5DCDF"/>
+    <!-- Friendly happy brow arch -->
+    <path d="M 662 346 C 692 324 738 324 770 346" fill="none" stroke="#06171C" stroke-width="13" stroke-linecap="round"/>
+
+    <!-- Flared brook-trout pectoral fin with iconic white leading edge -->
+    <path d="M 556 616 C 618 622 686 672 692 738 C 632 764 538 746 494 682 C 490 648 518 614 556 616 Z" fill="url(#amberFin)" stroke="#06171C" stroke-width="20" stroke-linejoin="round"/>
+    <path d="M 564 634 C 618 642 664 680 672 724" fill="none" stroke="#F2F6F6" stroke-width="13" stroke-linecap="round"/>
+    <path d="M 548 672 L 630 718 M 532 694 L 594 730" fill="none" stroke="#9B4316" stroke-width="9" stroke-linecap="round"/>
+  </g>
+
+  <!-- Three crisp rising glacial bubbles -->
+  <g>
+    <circle cx="852" cy="312" r="23" fill="#45C4CC" stroke="#06171C" stroke-width="12"/>
+    <circle cx="844" cy="304" r="6.5" fill="#F2F6F6"/>
+
+    <circle cx="884" cy="224" r="35" fill="#B5DCDF" stroke="#06171C" stroke-width="12"/>
+    <circle cx="872" cy="212" r="10" fill="#FFFFFF"/>
+
+    <circle cx="798" cy="192" r="18" fill="#45C4CC" stroke="#06171C" stroke-width="10"/>
+    <circle cx="792" cy="186" r="5" fill="#F2F6F6"/>
+  </g>
+</svg>

@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="amberSky" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#F7E6CE"/>
+      <stop offset="52%" stop-color="#EBB478"/>
+      <stop offset="100%" stop-color="#D4843A"/>
+    </linearGradient>
+    <linearGradient id="loonInk" x1="0.8" y1="0.1" x2="0.2" y2="0.9">
+      <stop offset="0%" stop-color="#143A45"/>
+      <stop offset="42%" stop-color="#0A2128"/>
+      <stop offset="100%" stop-color="#051317"/>
+    </linearGradient>
+    <linearGradient id="iridSheen" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A7D88"/>
+      <stop offset="100%" stop-color="#0B4750"/>
+    </linearGradient>
+    <linearGradient id="waveMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0B7F8C"/>
+      <stop offset="100%" stop-color="#075761"/>
+    </linearGradient>
+    <linearGradient id="waveFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#075761"/>
+      <stop offset="100%" stop-color="#052C33"/>
+    </linearGradient>
+    <linearGradient id="eyeRuby" x1="0.25" y1="0.15" x2="0.8" y2="0.85">
+      <stop offset="0%" stop-color="#F04F47"/>
+      <stop offset="55%" stop-color="#C8322B"/>
+      <stop offset="100%" stop-color="#8C1B16"/>
+    </linearGradient>
+    <clipPath id="loonClip">
+      <path d="M 920 756 C 896 608 784 536 664 536 C 638 536 614 530 604 508 C 590 478 602 426 616 364 C 632 292 606 206 534 176 C 468 148 380 172 336 234 C 320 256 310 274 300 284 L 122 314 C 110 316 110 332 122 336 L 308 370 C 330 398 364 416 404 420 C 434 424 446 448 436 490 C 420 556 368 608 320 688 L 302 800 L 920 800 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed warm Canadian golden-flow sky -->
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#amberSky)"/>
+
+  <!-- Layered paper-cut warm mist ridges -->
+  <path d="M 0 364 C 196 334 440 426 708 392 C 846 374 950 340 1024 326 L 1024 1024 L 0 1024 Z" fill="#E39D58"/>
+  <path d="M 0 510 C 234 468 498 552 778 504 C 894 484 968 468 1024 458 L 1024 1024 L 0 1024 Z" fill="#C97B34"/>
+
+  <!-- Distant glacial teal river band -->
+  <path d="M 0 634 C 244 666 520 598 794 636 C 898 650 972 642 1024 632 L 1024 1024 L 0 1024 Z" fill="#0E8B98"/>
+
+  <!-- Sculptural Northern Loon portrait (facing left) -->
+  <g>
+    <!-- Main obsidian silhouette -->
+    <path d="M 920 756 C 896 608 784 536 664 536 C 638 536 614 530 604 508 C 590 478 602 426 616 364 C 632 292 606 206 534 176 C 468 148 380 172 336 234 C 320 256 310 274 300 284 L 122 314 C 110 316 110 332 122 336 L 308 370 C 330 398 364 416 404 420 C 434 424 446 448 436 490 C 420 556 368 608 320 688 L 302 800 L 920 800 Z" fill="url(#loonInk)"/>
+
+    <!-- Clipped internal markings: iridescent crown, striped necklace, white chest, checkered back -->
+    <g clip-path="url(#loonClip)">
+      <!-- Subtle iridescent teal crown & nape highlight -->
+      <path d="M 604 252 C 568 172 448 158 360 218 C 414 196 508 202 552 272 C 578 314 570 384 558 438 C 592 406 624 326 604 252 Z" fill="url(#iridSheen)"/>
+
+      <!-- Sleek upper bill highlight facet -->
+      <path d="M 308 292 L 136 320 L 308 320 Z" fill="#2A5B67"/>
+
+      <!-- Crisp white breast sweep -->
+      <path d="M 454 584 C 402 588 344 630 302 720 L 302 800 L 444 800 C 466 720 472 646 454 584 Z" fill="#F2F6F6"/>
+
+      <!-- Iconic crisp chin-strap dash + vertical striped loon necklace -->
+      <g fill="#F2F6F6">
+        <path d="M 456 404 C 432 400 406 394 388 386 L 382 404 C 402 414 428 420 452 422 Z"/>
+        <rect x="434" y="466" width="19" height="72" rx="9.5" transform="rotate(-4 443 502)"/>
+        <rect x="468" y="470" width="19" height="80" rx="9.5" transform="rotate(-1 477 510)"/>
+        <rect x="502" y="470" width="19" height="82" rx="9.5" transform="rotate(3 511 511)"/>
+        <rect x="536" y="464" width="19" height="80" rx="9.5" transform="rotate(7 545 504)"/>
+        <rect x="570" y="456" width="19" height="72" rx="9.5" transform="rotate(11 579 492)"/>
+      </g>
+
+      <!-- Bold geometric white checkered back mantle -->
+      <g fill="#F2F6F6">
+        <!-- Upper curved row -->
+        <rect x="588" y="586" width="46" height="32" rx="8" transform="rotate(-3 611 602)"/>
+        <rect x="652" y="588" width="46" height="32" rx="8" transform="rotate(4 675 604)"/>
+        <rect x="716" y="598" width="44" height="32" rx="8" transform="rotate(11 738 614)"/>
+        <rect x="776" y="616" width="42" height="30" rx="8" transform="rotate(17 797 631)"/>
+        <!-- Lower offset curved row -->
+        <rect x="556" y="644" width="48" height="34" rx="8" transform="rotate(-4 580 661)"/>
+        <rect x="622" y="644" width="48" height="34" rx="8" transform="rotate(2 646 661)"/>
+        <rect x="688" y="650" width="48" height="34" rx="8" transform="rotate(7 712 667)"/>
+        <rect x="754" y="662" width="46" height="32" rx="8" transform="rotate(13 777 678)"/>
+      </g>
+    </g>
+
+    <!-- Luminous ruby-red Common Loon eye -->
+    <circle cx="404" cy="294" r="35" fill="#06171C"/>
+    <circle cx="404" cy="294" r="30" fill="url(#eyeRuby)"/>
+    <circle cx="401" cy="294" r="14" fill="#06171C"/>
+    <circle cx="392" cy="283" r="8.5" fill="#F2F6F6"/>
+  </g>
+
+  <!-- Layered paper-cut foreground glacial-teal river waves -->
+  <path d="M 0 684 C 164 676 320 744 548 724 C 742 708 874 680 1024 704 L 1024 1024 L 0 1024 Z" fill="url(#waveMid)"/>
+  <path d="M 0 684 C 164 676 320 744 548 724 C 742 708 874 680 1024 704" fill="none" stroke="#B5DCDF" stroke-width="14" stroke-linecap="round"/>
+
+  <path d="M 0 808 C 204 786 436 862 690 830 C 836 812 940 792 1024 804 L 1024 1024 L 0 1024 Z" fill="url(#waveFront)"/>
+  <path d="M 0 808 C 204 786 436 862 690 830 C 836 812 940 792 1024 804" fill="none" stroke="#45C4CC" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- Subtle deep current shimmer -->
+  <path d="M 168 914 C 382 940 656 932 864 904" fill="none" stroke="#0B7F8C" stroke-width="12" stroke-linecap="round"/>
+</svg>

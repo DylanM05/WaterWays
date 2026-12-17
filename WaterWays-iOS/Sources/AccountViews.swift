@@ -12,54 +12,79 @@ struct AccountView: View {
     @State private var isDeletingAccount = false
     @State private var authError: String?
 
+    @AppStorage("nativeTemperatureUnit") private var temperatureUnit = "celsius"
+    @AppStorage("nativeDefaultStationTab") private var defaultStationTab = "water"
+    @AppStorage("nativeAppearance") private var appearance = NativeAppearance.system.rawValue
+
+    private var preferenceSummary: String {
+        let theme = (NativeAppearance(rawValue: appearance) ?? .system).label
+        let unit = temperatureUnit == "fahrenheit" ? "°F" : "°C"
+        return "\(theme) theme, \(unit), \(StationDataTab(setting: defaultStationTab).title) first"
+    }
+
     var body: some View {
         List {
-            if let user = clerk.user {
-                Section {
+            Section {
+                if let user = clerk.user {
                     HStack(spacing: 14) {
                         Text(initials(of: user))
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 48, height: 48)
-                            .background(Theme.accentSoft, in: Circle())
+                            .font(.display(18))
+                            .foregroundStyle(.white)
+                            .frame(width: 54, height: 54)
+                            .background(Theme.petrol, in: Circle())
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 4) {
                             if let name = [user.firstName, user.lastName].compactMap({ $0 }).joined(separator: " ").nilIfEmpty {
                                 Text(name).font(.display(18)).foregroundStyle(Theme.ink)
                             }
                             Text(user.primaryEmailAddress?.emailAddress ?? "Email unavailable")
-                                .font(.system(size: 14))
+                                .font(.subheadline)
                                 .foregroundStyle(Theme.ink2)
                                 .textSelection(.enabled)
+                            Button("Manage account") { isProfilePresented = true }
+                                .font(.subheadline.weight(.semibold))
+                                .buttonStyle(.borderless)
+                                .frame(minHeight: 44)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .multilineTextAlignment(.leading)
+                    .padding(.vertical, 8)
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Image(systemName: "water.waves")
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(Theme.accent)
+                            .accessibilityHidden(true)
+                        Text("Your WaterWays account")
+                            .font(.display(21))
+                            .foregroundStyle(Theme.ink)
+                        Text("Sign in to sync your preferences and manage your membership.")
+                            .foregroundStyle(Theme.ink2)
+                            .lineSpacing(2)
+                        Button("Sign in or create an account") { isAuthPresented = true }
+                            .buttonStyle(RiverActionStyle())
+                            .padding(.top, 4)
+                    }
+                    .padding(.vertical, 10)
                 }
-                .listRowBackground(Theme.surface)
             }
+            .listRowBackground(Theme.surface)
             Section {
-                NavigationLink { PreferencesView() } label: { Label("Preferences", systemImage: "slider.horizontal.3") }
+                NavigationLink { PreferencesView() } label: {
+                    accountRow("Preferences", symbol: "slider.horizontal.3", detail: preferenceSummary)
+                }
                 if clerk.user != nil {
                     NavigationLink { MembershipView() } label: {
-                        HStack {
-                            Label("Membership", systemImage: "crown")
-                            Spacer()
-                            Text(appState.membershipSummary)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
+                        accountRow("Membership", symbol: "crown", detail: appState.membershipSummary)
                     }
                 }
-                NavigationLink { AboutView() } label: { Label("About WaterWays", systemImage: "info.circle") }
+                NavigationLink { AboutView() } label: {
+                    accountRow("About WaterWays", symbol: "info.circle", detail: "Data sources, privacy and version")
+                }
             }
             .listRowBackground(Theme.surface)
             Section {
                 if clerk.user != nil {
-                    Button {
-                        isProfilePresented = true
-                    } label: {
-                        Label("Manage account", systemImage: "person.text.rectangle")
-                    }
                     Button("Sign out", role: .destructive) {
                         Task {
                             do {
@@ -69,12 +94,6 @@ struct AccountView: View {
                                 authError = error.localizedDescription
                             }
                         }
-                    }
-                } else {
-                    Button {
-                        isAuthPresented = true
-                    } label: {
-                        Label("Sign in or create an account", systemImage: "person.crop.circle")
                     }
                 }
                 if let authError {
@@ -129,6 +148,21 @@ struct AccountView: View {
                 authError = error.localizedDescription
             }
         }
+    }
+
+    private func accountRow(_ title: String, symbol: String, detail: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.medium))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 26)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).foregroundStyle(Theme.ink)
+                Text(detail).font(.subheadline).foregroundStyle(Theme.ink2)
+            }
+        }
+        .padding(.vertical, 6)
     }
 
     private func initials(of user: User) -> String {
@@ -196,26 +230,47 @@ struct PreferencesView: View {
 
     var body: some View {
         Form {
-            Section("Appearance") {
-                Picker("Theme", selection: $appearance) {
+            Section {
+                Picker("Appearance", selection: $appearance) {
                     ForEach(NativeAppearance.allCases, id: \.rawValue) { option in
                         Text(option.label).tag(option.rawValue)
                     }
                 }
+                .pickerStyle(.segmented)
+                .padding(.vertical, 6)
+            } header: {
+                Text("Appearance")
+            } footer: {
+                Text("Applies only to this device.")
             }
             .listRowBackground(Theme.surface)
-            Section("Measurements") {
+            Section("Temperature") {
                 Picker("Temperature", selection: temperatureBinding) {
-                    Text("Celsius").tag("celsius")
-                    Text("Fahrenheit").tag("fahrenheit")
+                    Text("Celsius (°C)").tag("celsius")
+                    Text("Fahrenheit (°F)").tag("fahrenheit")
                 }
+                .pickerStyle(.segmented)
+                .padding(.vertical, 6)
             }
             .listRowBackground(Theme.surface)
-            Section("Station details") {
-                Picker("Opens on", selection: defaultTabBinding) {
-                    ForEach(StationDataTab.allCases) { tab in
-                        Text(tab.title).tag(tab.rawValue)
+            Section("Open stations on") {
+                ForEach(StationDataTab.allCases) { tab in
+                    let isSelected = defaultTabBinding.wrappedValue == tab.rawValue
+                    Button {
+                        defaultTabBinding.wrappedValue = tab.rawValue
+                    } label: {
+                        HStack {
+                            Label(tab.title, systemImage: stationSymbol(tab))
+                                .foregroundStyle(Theme.ink)
+                            Spacer()
+                            if isSelected {
+                                Image(systemName: "checkmark").font(.headline).foregroundStyle(Theme.accent)
+                            }
+                        }
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
                     }
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
             .listRowBackground(Theme.surface)
@@ -236,11 +291,20 @@ struct PreferencesView: View {
             .listRowBackground(Theme.surface)
             #endif
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .themedList()
+        .textCase(nil)
         .navigationTitle("Preferences")
         .task(id: clerk.user?.id) {
             await loadSettings()
+        }
+    }
+
+    private func stationSymbol(_ tab: StationDataTab) -> String {
+        switch tab {
+        case .water: "water.waves"
+        case .weather: "cloud.sun"
+        case .history: "clock.arrow.circlepath"
+        case .map: "map"
         }
     }
 
@@ -300,11 +364,21 @@ struct MembershipView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // Non-members see the offer alone, unless their status couldn't be checked.
-                if appState.isPremiumSubscriber || appState.isCheckingSubscription || appState.subscriptionPlan == nil {
+                if !NativeSubscriptionProducts.purchasesEnabled || appState.isPremiumSubscriber || appState.isCheckingSubscription || appState.subscriptionPlan == nil {
                     currentMembership
                 }
-                if appState.isPremiumSubscriber {
+                if !NativeSubscriptionProducts.purchasesEnabled {
+                    if !appState.isPremiumSubscriber && appState.subscriptionPlan != nil {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Access during testing").font(.display(18)).foregroundStyle(Theme.ink)
+                            Text("Purchases are off during testing. We activate lifetime access manually. Once your account is approved, check again here.")
+                                .foregroundStyle(Theme.ink2)
+                            Button("Check membership") { Task { await refreshStatus() } }
+                                .buttonStyle(RiverActionStyle())
+                                .disabled(appState.isCheckingSubscription)
+                        }
+                    }
+                } else if appState.isPremiumSubscriber {
                     if appState.subscriptionSource == "apple" {
                         appleMembershipActions
                     } else if appState.subscriptionPlan?.lowercased() != "lifetime" {
@@ -315,7 +389,8 @@ struct MembershipView: View {
                     premiumOffer
                 }
             }
-            .padding(20)
+            .padding(16)
+            .frame(maxWidth: 600)
         }
         .background(Theme.bg)
         .navigationTitle("Membership")
@@ -414,15 +489,11 @@ struct MembershipView: View {
                         if appState.isPurchasingAppleSubscription {
                             ProgressView().tint(Theme.accentInk)
                         } else {
-                            Text("Continue")
+                            Text("Subscribe")
                         }
                     }
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.accentInk)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RiverActionStyle())
                 .disabled(appState.isPurchasingAppleSubscription || selectedProduct == nil)
             }
             if !appState.appleProducts.isEmpty, let applePurchaseMessage = appState.applePurchaseMessage {
@@ -432,7 +503,8 @@ struct MembershipView: View {
                 Button("Restore purchases") {
                     Task { await appState.restoreApplePurchases(clerk: clerk) }
                 }
-                .font(.system(size: 13, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
                 .tint(Theme.accent)
                 .disabled(appState.isPurchasingAppleSubscription)
                 if !appState.appleProducts.isEmpty {
@@ -444,8 +516,8 @@ struct MembershipView: View {
                 }
                 .tint(Theme.accent)
             }
-            .font(.system(size: 11))
-            .foregroundStyle(Theme.ink3)
+            .font(.footnote)
+            .foregroundStyle(Theme.ink2)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
         }
@@ -546,7 +618,9 @@ struct MembershipView: View {
     @ViewBuilder
     private var currentMembership: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Your membership").font(.display(18)).foregroundStyle(Theme.ink)
+            Label("Your membership", systemImage: appState.isPremiumSubscriber ? "crown.fill" : "person.crop.circle")
+                .font(.display(18)).foregroundStyle(Theme.accent)
+            Divider()
             if appState.isCheckingSubscription {
                 ProgressView("Checking membership")
             } else if appState.subscriptionPlan != nil {
@@ -602,29 +676,45 @@ struct MembershipView: View {
 }
 
 struct AboutView: View {
+    private var version: String {
+        let release = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+        return "\(release) (\(build))"
+    }
+
     var body: some View {
         List {
             Section {
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
-                Text("WaterWays provides river water-level and weather information for monitoring stations across Canada.")
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("WaterWays Canada", systemImage: "water.waves")
+                        .font(.display(20))
+                        .foregroundStyle(Theme.accent)
+                    Text("Track water levels, flow and weather at monitoring stations across Canada.")
+                        .foregroundStyle(Theme.ink2)
+                }
+                .padding(.vertical, 6)
+                LabeledContent("Version", value: version).textSelection(.enabled)
+                Link("Privacy policy", destination: NativeSubscriptionProducts.privacyPolicyURL)
+                Link("Terms of use", destination: NativeSubscriptionProducts.termsOfUseURL)
             }
             .listRowBackground(Theme.surface)
-            Section {
+            Section("Water readings and weather alerts") {
                 Text("Water data, records and weather alerts come from Environment and Climate Change Canada (Water Survey of Canada and the Meteorological Service of Canada). Contains information licensed under the Open Government Licence – Canada.")
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(Theme.ink2)
                 Link("Open Government Licence – Canada", destination: URL(string: "https://open.canada.ca/en/open-government-licence-canada")!)
-                Text("Weather forecasts and pressure: weather data by Open-Meteo.com, licensed under CC BY 4.0.")
-                    .foregroundStyle(.secondary)
+            }
+            .listRowBackground(Theme.surface)
+            Section("Forecasts and pressure") {
+                Text("Weather data by Open-Meteo.com, licensed under CC BY 4.0.")
+                    .font(.subheadline).foregroundStyle(Theme.ink2)
                 Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
-            } header: {
-                Text("Data")
             }
             .listRowBackground(Theme.surface)
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .themedList()
+        .textCase(nil)
         .navigationTitle("About WaterWays")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

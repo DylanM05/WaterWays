@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#EFF7F7"/>
+      <stop offset="100%" stop-color="#D2EBEE"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0B7F8C"/>
+      <stop offset="48%" stop-color="#096B77"/>
+      <stop offset="100%" stop-color="#064D56"/>
+    </linearGradient>
+    <linearGradient id="headGrad" x1="0.25" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#3C8D65"/>
+      <stop offset="50%" stop-color="#2F6E4E"/>
+      <stop offset="100%" stop-color="#1E4E36"/>
+    </linearGradient>
+    <linearGradient id="bodyGrad" x1="0.2" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#B3A088"/>
+      <stop offset="65%" stop-color="#A39079"/>
+      <stop offset="100%" stop-color="#8A7760"/>
+    </linearGradient>
+    <linearGradient id="chestGrad" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#9A725A"/>
+      <stop offset="100%" stop-color="#7B5641"/>
+    </linearGradient>
+    <linearGradient id="billGrad" x1="0.1" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#F6C554"/>
+      <stop offset="60%" stop-color="#E9A43C"/>
+      <stop offset="100%" stop-color="#CF8322"/>
+    </linearGradient>
+    <clipPath id="bodyClip">
+      <path d="M 184 576 C 184 486 286 444 456 462 C 626 480 732 528 746 628 C 752 674 734 714 700 730 L 210 730 C 190 688 184 636 184 576 Z"/>
+    </clipPath>
+    <clipPath id="headClip">
+      <path d="M 484 486 C 492 436 488 404 470 364 C 446 310 458 232 524 196 C 594 158 688 182 728 248 C 750 284 754 334 736 378 C 718 422 696 446 692 486 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed opaque morning mist sky -->
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#sky)"/>
+
+  <!-- Subtle crisp morning halo behind the duck -->
+  <circle cx="512" cy="518" r="358" fill="#E0F1F3"/>
+
+  <!-- Distant back water layer behind duck -->
+  <path d="M 0 644 Q 256 628 512 644 T 1024 644 L 1024 1024 L 0 1024 Z" fill="#0D8C9A"/>
+
+  <!-- Duck mascot -->
+  <g>
+    <!-- Classic mallard upturned espresso tail with drake curl -->
+    <path d="M 244 554 C 190 526 144 468 148 422 C 184 434 218 456 250 480 C 234 450 228 422 246 402 C 266 408 286 436 298 476 Z" fill="#3B3631"/>
+    <!-- Crisp cream rump accent -->
+    <path d="M 192 586 C 178 552 186 520 218 504 L 268 564 Z" fill="#F4F1EA"/>
+
+    <!-- Plump floating taupe body -->
+    <path d="M 184 576 C 184 486 286 444 456 462 C 626 480 732 528 746 628 C 752 674 734 714 700 730 L 210 730 C 190 688 184 636 184 576 Z" fill="url(#bodyGrad)"/>
+
+    <!-- Warm mallard chestnut breast inside body -->
+    <g clip-path="url(#bodyClip)">
+      <path d="M 508 452 C 658 468 770 538 770 720 L 538 720 C 506 640 492 544 508 452 Z" fill="url(#chestGrad)"/>
+    </g>
+
+    <!-- Sleek teardrop folded wing -->
+    <path d="M 234 568 C 282 496 414 482 524 522 C 562 536 574 572 546 598 C 492 636 336 640 242 594 C 228 588 226 578 234 568 Z" fill="#7E6C58"/>
+    <!-- Signature mallard wing speculum in WaterWays glacial teal + bright white bars -->
+    <path d="M 314 580 C 368 558 434 554 484 568 L 466 596 C 414 590 356 594 304 604 Z" fill="#0B7F8C"/>
+    <path d="M 312 601 C 362 591 416 588 468 594" fill="none" stroke="#F4F1EA" stroke-width="11" stroke-linecap="round"/>
+
+    <!-- Graceful sculpted emerald head and neck -->
+    <path d="M 484 486 C 492 436 488 404 470 364 C 446 310 458 232 524 196 C 594 158 688 182 728 248 C 750 284 754 334 736 378 C 718 422 696 446 692 486 Z" fill="url(#headGrad)"/>
+
+    <!-- Smooth crescent crown highlight (iridescent green sheen) -->
+    <g clip-path="url(#headClip)">
+      <path d="M 488 214 C 546 168 656 172 714 236 C 656 206 566 208 502 252 C 482 242 478 224 488 214 Z" fill="#4BA87A"/>
+      <!-- Subtle teal-green cheek highlight -->
+      <ellipse cx="622" cy="364" rx="54" ry="28" fill="#37805C"/>
+    </g>
+
+    <!-- Unmistakable crisp white mallard neck collar -->
+    <path d="M 482 476 C 546 498 634 498 696 474" fill="none" stroke="#F4F1EA" stroke-width="34" stroke-linecap="round"/>
+
+    <!-- Broad, cheerful upturned golden-amber bill -->
+    <path d="M 706 298 C 758 294 818 288 860 304 C 890 316 892 356 862 376 C 824 398 756 396 702 378 C 690 352 694 318 706 298 Z" fill="url(#billGrad)"/>
+    <!-- Crisp sunlit highlight ridge on bill -->
+    <path d="M 728 314 C 776 310 822 312 852 322" fill="none" stroke="#FDE4A3" stroke-width="10" stroke-linecap="round"/>
+    <!-- Happy gentle smile line -->
+    <path d="M 708 358 C 758 372 816 368 858 346" fill="none" stroke="#9C5D14" stroke-width="11" stroke-linecap="round"/>
+    <!-- Subtle nostril -->
+    <ellipse cx="766" cy="330" rx="13" ry="6.5" transform="rotate(-5 766 330)" fill="#9C5D14"/>
+
+    <!-- Warm expressive mascot eye -->
+    <circle cx="634" cy="296" r="34" fill="#06171C"/>
+    <circle cx="645" cy="284" r="12.5" fill="#F2F6F6"/>
+    <circle cx="624" cy="308" r="5.5" fill="#B5DCDF"/>
+  </g>
+
+  <!-- Foreground river surface seamlessly wrapping the duck's waterline -->
+  <path d="M 0 658 C 210 644 330 674 512 674 C 694 674 814 644 1024 658 L 1024 1024 L 0 1024 Z" fill="url(#water)"/>
+
+  <!-- Subtle hull reflection shadow -->
+  <ellipse cx="472" cy="692" rx="284" ry="26" fill="#05454E"/>
+
+  <!-- Bold glacial-cyan river wake & ripples -->
+  <path d="M 152 666 C 284 692 624 692 784 666" fill="none" stroke="#B5DCDF" stroke-width="18" stroke-linecap="round"/>
+  <path d="M 226 738 C 362 760 578 760 726 738" fill="none" stroke="#45C4CC" stroke-width="16" stroke-linecap="round"/>
+  <path d="M 332 802 C 424 816 552 816 646 802" fill="none" stroke="#249CA7" stroke-width="14" stroke-linecap="round"/>
+</svg>

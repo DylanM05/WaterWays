@@ -3,6 +3,7 @@ import ClerkKit
 import StoreKit
 
 enum NativeSubscriptionProducts {
+    static let purchasesEnabled = false
     static let monthly = "ca.waterways.native.premium.monthly"
     static let annual = "ca.waterways.native.premium.annual"
     static let all = [monthly, annual]
@@ -237,6 +238,7 @@ final class AppState: ObservableObject {
     }
 
     func loadAppleProducts() async {
+        guard NativeSubscriptionProducts.purchasesEnabled else { return }
         do {
             appleProducts = try await Product.products(for: NativeSubscriptionProducts.all)
                 .sorted { left, right in
@@ -257,6 +259,7 @@ final class AppState: ObservableObject {
     }
 
     func startStoreKitTransactionListener(clerk: Clerk) {
+        guard NativeSubscriptionProducts.purchasesEnabled else { return }
         guard transactionUpdatesTask == nil else { return }
 
         transactionUpdatesTask = Task { [weak self] in
@@ -281,6 +284,7 @@ final class AppState: ObservableObject {
     }
 
     func purchaseAppleSubscription(_ product: Product, clerk: Clerk) async {
+        guard NativeSubscriptionProducts.purchasesEnabled else { return }
         guard NativeSubscriptionProducts.all.contains(product.id) else { return }
         isPurchasingAppleSubscription = true
         defer { isPurchasingAppleSubscription = false }
@@ -328,6 +332,7 @@ final class AppState: ObservableObject {
     }
 
     func restoreApplePurchases(clerk: Clerk) async {
+        guard NativeSubscriptionProducts.purchasesEnabled else { return }
         isPurchasingAppleSubscription = true
         defer { isPurchasingAppleSubscription = false }
 
@@ -405,6 +410,7 @@ final class AppState: ObservableObject {
     /// The server hears about auto-renew changes from Apple's notifications, which can lag (and never arrive for
     /// Xcode test purchases). StoreKit on this device knows immediately.
     func refreshAppleRenewalStatus() async {
+        guard NativeSubscriptionProducts.purchasesEnabled else { return }
         pendingApplePlan = nil
         guard subscriptionSource == "apple" else { return }
         for await result in Transaction.currentEntitlements {
@@ -424,6 +430,7 @@ final class AppState: ObservableObject {
     }
 
     private func syncStoreKitEntitlements(token: String) async {
+        guard NativeSubscriptionProducts.purchasesEnabled else { return }
         var results: [VerificationResult<StoreKit.Transaction>] = []
         for await result in Transaction.currentEntitlements {
             results.append(result)

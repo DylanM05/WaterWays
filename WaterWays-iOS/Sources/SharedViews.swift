@@ -26,7 +26,7 @@ struct ErrorState: View {
         } description: {
             Text(message)
         } actions: {
-            Button("Try Again") { Task { await retry() } }
+            Button("Try again") { Task { await retry() } }
                 .buttonStyle(.borderedProminent)
         }
     }
@@ -181,9 +181,10 @@ extension SectionHeading where Trailing == EmptyView {
     }
 }
 
-/// The v4 segmented control: options on a sunk track, the chosen one raised. `fill` stretches the options across
+/// A high contrast selection on a recessed track. `fill` stretches the options across
 /// the width, as for a page's tabs.
 struct SegmentedPills<Value: Hashable>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
     var fill = false
@@ -193,19 +194,20 @@ struct SegmentedPills<Value: Hashable>: View {
             ForEach(options, id: \.value) { option in
                 let selected = option.value == selection
                 Button {
-                    withAnimation(.snappy(duration: 0.2)) { selection = option.value }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { selection = option.value }
                 } label: {
                     Text(option.title)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(selected ? Theme.ink : Theme.ink2)
+                        .foregroundStyle(selected ? Theme.accentInk : Theme.ink2)
                         .lineLimit(1)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 38)
                         .frame(maxWidth: fill ? .infinity : nil)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(Theme.surface)
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(Theme.accent)
                                     .shadow(color: .black.opacity(0.1), radius: 1.5, y: 1)
                             }
                         }
@@ -216,7 +218,7 @@ struct SegmentedPills<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Theme.sunk, in: RoundedRectangle(cornerRadius: 11))
+        .background(Theme.sunk, in: RoundedRectangle(cornerRadius: 13))
     }
 }
 
@@ -273,7 +275,8 @@ struct StationRow: View {
                     .foregroundStyle(Theme.ink)
                     .multilineTextAlignment(.leading)
                 Text(status)
-                    .font(.system(size: 11, design: .monospaced))
+                    .multilineTextAlignment(.leading)
+                    .font(.caption)
                     .foregroundStyle(Theme.ink3)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -297,7 +300,7 @@ struct StationRow: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 16)
     }
 
     private var status: String {
@@ -325,7 +328,7 @@ struct CardRows<Item: Identifiable, Row: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
+                if index > 0 { Rectangle().fill(Theme.line).frame(height: 0.6).padding(.leading, 16) }
                 row(item)
             }
         }

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0B7F8C"/>
+      <stop offset="1" stop-color="#053F47"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g transform="rotate(-28 512 450)">
+    <path d="M330,450 C420,350 600,340 720,450 C600,550 420,550 330,450 Z" fill="#F2F6F6"/>
+    <path d="M350,450 L240,370 Q272,450 240,530 Z" fill="#F2F6F6"/>
+    <path d="M470,385 Q520,330 580,372" fill="none" stroke="#F2F6F6" stroke-width="22" stroke-linecap="round"/>
+    <circle cx="665" cy="432" r="15" fill="#0A6F7B"/>
+  </g>
+  <circle cx="250" cy="640" r="18" fill="#B5DCDF"/>
+  <circle cx="300" cy="600" r="12" fill="#B5DCDF"/>
+  <circle cx="215" cy="590" r="10" fill="#B5DCDF"/>
+  <path d="M0,700 Q128,655 256,700 T512,700 T768,700 T1024,700 V1024 H0 Z" fill="#B5DCDF" fill-opacity="0.35"/>
+  <path d="M0,770 Q128,725 256,770 T512,770 T768,770 T1024,770 V1024 H0 Z" fill="#075761"/>
+</svg>

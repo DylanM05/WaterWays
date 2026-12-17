@@ -14,6 +14,7 @@
 		A1000000000000000000001A /* ClerkKitUI in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000018 /* ClerkKitUI */; };
 		A10000000000000000000101 /* SharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000100 /* SharedViews.swift */; };
 		A10000000000000000000103 /* ExploreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000102 /* ExploreViews.swift */; };
+		B20000000000000000000103 /* StationBrowserMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000102 /* StationBrowserMap.swift */; };
 		A10000000000000000000105 /* StationDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000104 /* StationDetailView.swift */; };
 		A10000000000000000000107 /* WaterChartPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000106 /* WaterChartPanel.swift */; };
 		A10000000000000000000109 /* HistoryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000108 /* HistoryPanel.swift */; };
@@ -23,6 +24,8 @@
 		A10000000000000000000111 /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000110 /* AccountViews.swift */; };
 		A10000000000000000000113 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000112 /* Theme.swift */; };
 		A10000000000000000000115 /* Fonts/Archivo.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000114 /* Fonts/Archivo.ttf */; };
+		A100000000000000000001F1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001F0 /* PrivacyInfo.xcprivacy */; };
+		A100000000000000000001E1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001E0 /* Assets.xcassets */; };
 		A10000000000000000000117 /* RiverWater.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000116 /* RiverWater.swift */; };
 		A10000000000000000000119 /* RiverSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000118 /* RiverSearch.swift */; };
 /* End PBXBuildFile section */
@@ -36,6 +39,7 @@
 		A1000000000000000000001C /* WaterWaysNative.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = WaterWaysNative.storekit; sourceTree = "<group>"; };
 		A10000000000000000000100 /* SharedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000102 /* ExploreViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreViews.swift; sourceTree = "<group>"; };
+		B20000000000000000000102 /* StationBrowserMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationBrowserMap.swift; sourceTree = "<group>"; };
 		A10000000000000000000104 /* StationDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationDetailView.swift; sourceTree = "<group>"; };
 		A10000000000000000000106 /* WaterChartPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaterChartPanel.swift; sourceTree = "<group>"; };
 		A10000000000000000000108 /* HistoryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPanel.swift; sourceTree = "<group>"; };
@@ -45,6 +49,8 @@
 		A10000000000000000000110 /* AccountViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000112 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		A10000000000000000000114 /* Fonts/Archivo.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Fonts/Archivo.ttf; sourceTree = "<group>"; };
+		A100000000000000000001F0 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A100000000000000000001E0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000116 /* RiverWater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverWater.swift; sourceTree = "<group>"; };
 		A10000000000000000000118 /* RiverSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverSearch.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -86,6 +92,7 @@
 				A1000000000000000000000F /* ContentView.swift */,
 				A10000000000000000000100 /* SharedViews.swift */,
 				A10000000000000000000102 /* ExploreViews.swift */,
+				B20000000000000000000102 /* StationBrowserMap.swift */,
 				A10000000000000000000104 /* StationDetailView.swift */,
 				A10000000000000000000106 /* WaterChartPanel.swift */,
 				A10000000000000000000108 /* HistoryPanel.swift */,
@@ -98,6 +105,8 @@
 				A10000000000000000000118 /* RiverSearch.swift */,
 				A10000000000000000000116 /* RiverWater.swift */,
 				A10000000000000000000114 /* Fonts/Archivo.ttf */,
+				A100000000000000000001F0 /* PrivacyInfo.xcprivacy */,
+				A100000000000000000001E0 /* Assets.xcassets */,
 				A1000000000000000000001B /* Info.plist */,
 			);
 			path = Sources;
@@ -168,6 +177,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000115 /* Fonts/Archivo.ttf in Resources */,
+				A100000000000000000001F1 /* PrivacyInfo.xcprivacy in Resources */,
+				A100000000000000000001E1 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -182,6 +193,7 @@
 				A10000000000000000000012 /* ContentView.swift in Sources */,
 				A10000000000000000000101 /* SharedViews.swift in Sources */,
 				A10000000000000000000103 /* ExploreViews.swift in Sources */,
+				B20000000000000000000103 /* StationBrowserMap.swift in Sources */,
 				A10000000000000000000105 /* StationDetailView.swift in Sources */,
 				A10000000000000000000107 /* WaterChartPanel.swift in Sources */,
 				A10000000000000000000109 /* HistoryPanel.swift in Sources */,
@@ -219,6 +231,7 @@
 		A10000000000000000000014 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = NH5UGV2FAF;
@@ -232,13 +245,14 @@
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
 		A10000000000000000000015 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = NH5UGV2FAF;
@@ -252,7 +266,7 @@
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};

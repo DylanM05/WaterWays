@@ -4,16 +4,16 @@ import SwiftUI
 struct RiverSearchField: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
-    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 58
+    let searching: Bool
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 68
 
     var body: some View {
-        ZStack {
-            RiverWater(focused: focused.wrappedValue)
+        HStack(spacing: 4) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 18, weight: .semibold))
                     .accessibilityHidden(true)
-                TextField("Search", text: $text, prompt: Text("Search").foregroundStyle(.white.opacity(0.94)))
+                TextField("Search", text: $text, prompt: Text("Search rivers and stations").foregroundStyle(.white))
                     .font(.system(size: 17, weight: .medium))
                     .tint(.white)
                     .focused(focused)
@@ -24,77 +24,97 @@ struct RiverSearchField: View {
                 if !text.isEmpty {
                     Button {
                         text = ""
+                        focused.wrappedValue = true
                     } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 17))
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Clear search")
                 }
             }
-            .foregroundStyle(.white)
-            .shadow(color: Color(red: 0, green: 0.086, blue: 0.102).opacity(0.5), radius: 1, y: 1)
-            .shadow(color: Theme.waterDeep, radius: 6)
-            .padding(.horizontal, 22)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .contentShape(Rectangle())
+            .onTapGesture { focused.wrappedValue = true }
+
+            Button("Cancel") {
+                focused.wrappedValue = false
+                text = ""
+            }
+            .font(.body.weight(.medium))
+            .fixedSize()
+            .frame(minHeight: 44)
+            .opacity(searching ? 1 : 0)
+            .allowsHitTesting(searching)
+            .accessibilityHidden(!searching)
+            .frame(width: searching ? nil : 0, alignment: .trailing)
         }
-        .frame(height: height)
-        .contentShape(Rectangle())
-        .onTapGesture { focused.wrappedValue = true }
+        .foregroundStyle(.white)
+        .shadow(color: Theme.petrol.opacity(0.9), radius: 2, y: 1)
+        .padding(.horizontal, 20)
+        .background(alignment: .bottom) {
+            RiverWater(focused: searching, joinsLandscape: true)
+                .frame(height: height + 46)
+                .overlay(alignment: .bottom) {
+                    Theme.petrol.opacity(searching ? 0.74 : 0)
+                        .frame(height: height)
+                        .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .center))
+                }
+                .allowsHitTesting(false)
+        }
     }
 }
 
-/// Rivers and stations whose names match the query, after a pause in typing: up to three rivers and five
-/// stations, the stations with their latest reading once it arrives.
+struct SearchRequest: Equatable {
+    let query: String
+    let retry: Bool
+}
+
+/// Show matching names as soon as they arrive, then add each station’s latest reading.
 struct RiverSearchState {
-    enum Status { case idle, searching, done, failed }
+    enum Status { case idle, done, failed }
 
     static let minimumLength = 2
 
     var status = Status.idle
-    var text = ""
     var rivers: [SearchResult] = []
     var stations: [SearchResult] = []
     var readings = LatestReadings(readings: [:], lastReported: [:])
 
     /// Runs inside `.task(id:)`, so a newer query cancels this one.
     @MainActor
-    static func run(_ text: String, current: RiverSearchState) async -> RiverSearchState {
-        guard text.count >= minimumLength else { return RiverSearchState() }
-        var state = current
-        state.status = .searching
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled else { return state }
+    static func run(_ text: String) async -> RiverSearchState {
         do {
+            try await Task.sleep(for: .milliseconds(250))
             async let rivers = APIClient.searchRivers(query: text)
             async let stations = APIClient.searchStations(query: text)
-            state = RiverSearchState(status: .done, text: text, rivers: Array(try await rivers.prefix(3)), stations: Array(try await stations.prefix(5)))
+            return RiverSearchState(status: .done, rivers: try await rivers, stations: try await stations)
         } catch {
-            return RiverSearchState(status: Task.isCancelled ? .searching : .failed, text: text)
+            return RiverSearchState(status: .failed)
         }
-        // The rows show without readings if these don't come.
-        if !state.stations.isEmpty, let readings = try? await APIClient.latestWaterData(stationIDs: state.stations.map(\.stationID)) {
-            state.readings = readings
-        }
-        return state
     }
 }
 
 struct RiverSearchPanel: View {
     let state: RiverSearchState
     let query: String
+    let retry: () -> Void
+    @State private var allRivers = false
+    @State private var allStations = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if state.status == .failed {
                 message("Search isn’t working right now", detail: "Check your connection and try again.")
+                Button("Try again", action: retry).padding(.horizontal, 12).frame(minHeight: 44)
             } else if state.rivers.isEmpty && state.stations.isEmpty {
                 if state.status == .done {
-                    message("No rivers or stations match “\(query)”", detail: "Search by the name of a river, lake or the place a station is at.")
+                    message("No rivers or stations match “\(query)”", detail: "Try a shorter name or a nearby town.")
                 } else {
-                    message(nil, detail: "Searching…")
+                    ProgressView("Searching…").frame(maxWidth: .infinity).padding()
                 }
             } else {
                 if !state.rivers.isEmpty {
-                    group("Rivers")
-                    ForEach(state.rivers) { river in
+                    group("Rivers", count: state.rivers.count, limit: 3, expanded: $allRivers)
+                    ForEach(state.rivers.prefix(allRivers ? state.rivers.count : 3)) { river in
                         NavigationLink {
                             RiverLoaderView(name: river.stationName, province: river.province)
                         } label: {
@@ -108,13 +128,13 @@ struct RiverSearchPanel: View {
                     }
                 }
                 if !state.stations.isEmpty {
-                    group("Stations")
-                    ForEach(state.stations) { station in
+                    group("Stations", count: state.stations.count, limit: 5, expanded: $allStations)
+                    ForEach(state.stations.prefix(allStations ? state.stations.count : 5)) { station in
                         NavigationLink {
                             StationDetailView(station: station.station)
                         } label: {
                             row(icon: "drop", name: station.stationName.displayTitle) {
-                                Text(station.stationID).font(.system(size: 12, design: .monospaced))
+                                Text("\(station.province)  \(station.stationID)")
                             } trailing: {
                                 if let reading = state.readings.readings[station.stationID],
                                    let lead = LeadReading(reading: reading, trend: state.readings.trends[station.stationID]) {
@@ -132,17 +152,29 @@ struct RiverSearchPanel: View {
         }
         .padding(6)
         .cardBackground(cornerRadius: 16)
-        .shadow(color: Color(red: 0.03, green: 0.11, blue: 0.13).opacity(0.18), radius: 20, y: 12)
+        .onChange(of: query) {
+            allRivers = false
+            allStations = false
+        }
     }
 
-    private func group(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(Theme.ink3)
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
-            .accessibilityAddTraits(.isHeader)
+    private func group(_ title: String, count: Int, limit: Int, expanded: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+                .font(.display(17, relativeTo: .headline))
+                .foregroundStyle(Theme.ink2)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            if count > limit {
+                Button(expanded.wrappedValue ? "Show fewer" : "Show \(count)") {
+                    expanded.wrappedValue.toggle()
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 40)
     }
 
     private func message(_ title: String?, detail: String) -> some View {
@@ -166,7 +198,7 @@ struct RiverSearchPanel: View {
                 .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 9))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(highlighted(name)).font(.system(size: 14.5)).foregroundStyle(Theme.ink)
+                Text(highlighted(name)).font(.system(size: 16)).foregroundStyle(Theme.ink)
                 sub().font(.system(size: 12.5)).foregroundStyle(Theme.ink3)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,7 +212,7 @@ struct RiverSearchPanel: View {
     private func highlighted(_ name: String) -> AttributedString {
         var text = AttributedString(name)
         if let range = text.range(of: query, options: .caseInsensitive) {
-            text[range].font = .system(size: 14.5, weight: .bold)
+            text[range].font = .system(size: 16, weight: .bold)
         }
         return text
     }
@@ -220,8 +252,8 @@ struct RiverLoaderView: View {
             }
         }
         .background(Theme.bg)
-        .navigationTitle(name.displayTitle)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle(Province.name(for: province))
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 

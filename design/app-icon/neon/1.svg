@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Balanced glacial-teal sky-to-water backdrop -->
+    <linearGradient id="skyBg" x1="0.5" y1="0" x2="0.5" y2="0.68">
+      <stop offset="0%" stop-color="#062E36"/>
+      <stop offset="46%" stop-color="#085B66"/>
+      <stop offset="84%" stop-color="#0B7F8C"/>
+      <stop offset="100%" stop-color="#229FA9"/>
+    </linearGradient>
+
+    <!-- Soft centered glacial aura behind the bobber -->
+    <radialGradient id="halo" cx="512" cy="460" r="470" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#45C4CC" stop-opacity="0.34"/>
+      <stop offset="56%" stop-color="#0B7F8C" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#062E36" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Deep glacial river foreground -->
+    <linearGradient id="waterBody" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#0B7F8C"/>
+      <stop offset="18%" stop-color="#096773"/>
+      <stop offset="56%" stop-color="#07444D"/>
+      <stop offset="100%" stop-color="#05161B"/>
+    </linearGradient>
+
+    <!-- Lower river trough -->
+    <linearGradient id="deepTrough" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#06343C"/>
+      <stop offset="100%" stop-color="#041115"/>
+    </linearGradient>
+
+    <!-- Bobber porcelain lower hemisphere -->
+    <radialGradient id="bobberWhite" cx="420" cy="408" r="336" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#F2F6F6"/>
+      <stop offset="80%" stop-color="#C6DFE2"/>
+      <stop offset="100%" stop-color="#7BAAB2"/>
+    </radialGradient>
+
+    <!-- Bobber crimson upper hemisphere -->
+    <radialGradient id="bobberRed" cx="418" cy="332" r="326" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EE554B"/>
+      <stop offset="44%" stop-color="#C8322B"/>
+      <stop offset="82%" stop-color="#9A1E19"/>
+      <stop offset="100%" stop-color="#6E130F"/>
+    </radialGradient>
+
+    <!-- Warm brass/amber plunger stem -->
+    <linearGradient id="brassStem" x1="0" y1="0" x2="1" y2="0.15">
+      <stop offset="0%" stop-color="#F6CA86"/>
+      <stop offset="42%" stop-color="#E8A562"/>
+      <stop offset="78%" stop-color="#B4691C"/>
+      <stop offset="100%" stop-color="#7C440E"/>
+    </linearGradient>
+
+    <linearGradient id="brassCap" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#F9D99F"/>
+      <stop offset="45%" stop-color="#E8A562"/>
+      <stop offset="100%" stop-color="#A85E16"/>
+    </linearGradient>
+
+    <!-- Glossy enamel highlight on red dome -->
+    <linearGradient id="redGloss" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#FFDAD6" stop-opacity="0.06"/>
+    </linearGradient>
+
+    <!-- Bright contact meniscus hugging the bobber waterline -->
+    <linearGradient id="meniscusGlow" x1="0" y1="0.5" x2="1" y2="0.5">
+      <stop offset="0%" stop-color="#45C4CC" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#B5DCDF" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="82%" stop-color="#B5DCDF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#45C4CC" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Outer concentric river ripple -->
+    <linearGradient id="rippleOuter" x1="0" y1="0.5" x2="1" y2="0.5">
+      <stop offset="0%" stop-color="#45C4CC" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#45C4CC" stop-opacity="0.74"/>
+      <stop offset="50%" stop-color="#B5DCDF" stop-opacity="0.92"/>
+      <stop offset="78%" stop-color="#45C4CC" stop-opacity="0.74"/>
+      <stop offset="100%" stop-color="#45C4CC" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Submerged underwater bobber glow -->
+    <linearGradient id="submergedGlow" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#B5DCDF" stop-opacity="0.32"/>
+      <stop offset="55%" stop-color="#45C4CC" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#06171C" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Soft shadow directly beneath waterline -->
+    <radialGradient id="underShadow" cx="506" cy="642" r="240" fx="506" fy="636" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#04181E" stop-opacity="0.55"/>
+      <stop offset="62%" stop-color="#041E25" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#07444D" stop-opacity="0"/>
+    </radialGradient>
+
+    <clipPath id="sphereClip">
+      <circle cx="512" cy="494" r="252"/>
+    </clipPath>
+
+    <clipPath id="waterClip">
+      <path d="M 0 612 C 185 588 338 640 512 628 C 686 616 845 586 1024 612 L 1024 1024 L 0 1024 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed opaque background -->
+  <rect width="1024" height="1024" fill="url(#skyBg)"/>
+  <rect width="1024" height="1024" fill="url(#halo)"/>
+
+  <!-- Subtle distant river swell behind bobber -->
+  <path d="M 0 572 C 240 554 440 586 660 570 C 810 558 930 558 1024 570 L 1024 646 L 0 646 Z" fill="#096773" opacity="0.5"/>
+
+  <!-- Subtle rear ripple arc behind the bobber -->
+  <path d="M 214 606 Q 512 552 810 606" fill="none" stroke="#45C4CC" stroke-width="10" stroke-linecap="round" opacity="0.46"/>
+
+  <!-- Floating classic red-and-white fishing bobber (jaunty 13° river-current tilt) -->
+  <g transform="rotate(13 512 494)">
+    <!-- Brass top push-button peg -->
+    <g>
+      <rect x="487" y="160" width="50" height="94" rx="14" fill="url(#brassStem)"/>
+      <path d="M 460 256 C 460 230 478 220 512 220 C 546 220 564 230 564 256 Z" fill="url(#brassStem)"/>
+      <rect x="466" y="128" width="92" height="46" rx="23" fill="url(#brassCap)"/>
+      <path d="M 484 144 C 496 137 518 137 532 142" fill="none" stroke="#FFF6DF" stroke-width="7" stroke-linecap="round" opacity="0.88"/>
+      <rect x="487" y="172" width="50" height="9" fill="#6D390B" opacity="0.42"/>
+    </g>
+
+    <!-- Main sphere -->
+    <circle cx="512" cy="494" r="252" fill="url(#bobberWhite)"/>
+
+    <!-- Hemisphere & enamel highlights -->
+    <g clip-path="url(#sphereClip)">
+      <path d="M 240 478 Q 512 540 784 478 L 784 220 L 240 220 Z" fill="url(#bobberRed)"/>
+
+      <!-- Crisp molded equator seam -->
+      <path d="M 244 482 Q 512 544 780 482" fill="none" stroke="#7A1814" stroke-width="8"/>
+      <path d="M 244 491 Q 512 553 780 491" fill="none" stroke="#FFFFFF" stroke-width="5" opacity="0.78"/>
+
+      <!-- Glossy enamel highlight crescent on red dome -->
+      <path d="M 320 412 C 328 326 394 272 480 264 C 422 298 374 348 354 420 Z" fill="url(#redGloss)"/>
+      <ellipse cx="342" cy="448" rx="12" ry="18" transform="rotate(-10 342 448)" fill="#FFFFFF" opacity="0.46"/>
+
+      <!-- Porcelain highlight on lower-left -->
+      <path d="M 326 534 C 338 582 364 622 400 650 C 358 628 326 588 312 538 Z" fill="#FFFFFF" opacity="0.5"/>
+
+      <!-- Teal water bounce light on lower-right curve -->
+      <path d="M 556 732 C 668 714 748 624 758 518 C 734 606 660 684 556 712 Z" fill="#45C4CC" opacity="0.34"/>
+    </g>
+  </g>
+
+  <!-- Foreground glacial river water overlapping the bobber's submerged base -->
+  <path d="M 0 612 C 185 588 338 640 512 628 C 686 616 845 586 1024 612 L 1024 1024 L 0 1024 Z" fill="url(#waterBody)"/>
+
+  <!-- Underwater reflection & depth inside water clip -->
+  <g clip-path="url(#waterClip)">
+    <!-- Soft natural water shadow beneath floating bobber -->
+    <ellipse cx="508" cy="656" rx="254" ry="74" fill="url(#underShadow)"/>
+
+    <!-- Submerged translucent white underside glimpsed through clear glacial water -->
+    <g transform="rotate(13 512 494)">
+      <circle cx="512" cy="494" r="252" fill="url(#submergedGlow)"/>
+    </g>
+
+    <!-- Gentle horizontal water-shimmer reflections -->
+    <rect x="378" y="704" width="236" height="18" rx="9" fill="#B5DCDF" opacity="0.28"/>
+    <rect x="418" y="746" width="164" height="15" rx="7.5" fill="#45C4CC" opacity="0.24"/>
+    <rect x="454" y="784" width="98" height="12" rx="6" fill="#E8A562" opacity="0.22"/>
+
+    <!-- Deep foreground current wave grounding the bottom -->
+    <path d="M 0 844 C 260 808 524 884 782 844 C 892 828 970 824 1024 834 L 1024 1024 L 0 1024 Z" fill="url(#deepTrough)"/>
+    <path d="M 96 866 C 312 838 524 894 762 864" fill="none" stroke="#0B7F8C" stroke-width="8" stroke-linecap="round" opacity="0.45"/>
+  </g>
+
+  <!-- Crisp waterline sheen sweeping across the horizon -->
+  <path d="M 0 612 C 185 588 338 640 512 628 C 686 616 845 586 1024 612" fill="none" stroke="#45C4CC" stroke-width="9" opacity="0.72"/>
+
+  <!-- Tight luminous meniscus ripple hugging the bobber right at the waterline -->
+  <path d="M 272 612 C 354 654 648 654 732 610" fill="none" stroke="url(#meniscusGlow)" stroke-width="18" stroke-linecap="round"/>
+
+  <!-- Wide concentric outer ripple radiating across the river surface -->
+  <path d="M 154 666 C 294 736 718 736 864 662" fill="none" stroke="url(#rippleOuter)" stroke-width="13" stroke-linecap="round"/>
+</svg>

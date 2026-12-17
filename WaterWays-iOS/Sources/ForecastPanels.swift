@@ -267,14 +267,6 @@ struct StationWeatherTab: View {
             .padding(.vertical, 14)
             .cardBackground()
 
-            CardLoad(remote: pressure, loading: "Loading the pressure", failure: "Couldn’t load the pressure.") {
-                Task { await loadPressure() }
-            } content: { hours in
-                PressureCard(hours: hours, timeZone: timeZone)
-            }
-            .padding(16)
-            .cardBackground()
-
             CardLoad(remote: weekly, loading: "Loading the 7-day forecast", failure: "Couldn’t load the 7-day forecast.") {
                 Task { await loadWeekly(force: true) }
             } content: { forecast in
@@ -282,6 +274,14 @@ struct StationWeatherTab: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
+            .cardBackground()
+
+            CardLoad(remote: pressure, loading: "Loading the pressure", failure: "Couldn’t load the pressure.") {
+                Task { await loadPressure() }
+            } content: { hours in
+                PressureCard(hours: hours, timeZone: timeZone)
+            }
+            .padding(16)
             .cardBackground()
         }
         .task(id: refreshToken) {
@@ -406,49 +406,73 @@ private struct CurrentConditionsCard: View {
         let code = serverConditionCodes[weather.weather]
         let condition = code.map { WeatherCondition.description(for: $0) } ?? weather.weather
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                Image(systemName: code.map { WeatherCondition.symbol(for: $0, isDay: isDay) }
-                      ?? WeatherCondition.symbol(forDescription: weather.weather, isDay: isDay))
-                    .font(.system(size: 44))
-                    .foregroundStyle(Theme.ink2)
-                    .frame(width: 52, height: 52)
-                    .accessibilityHidden(true)
-                Text(degrees(weather.temperature, unit: temperatureUnit))
-                    .font(.number(60))
-                    .tracking(-1.2)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
+                    Text(degrees(weather.temperature, unit: temperatureUnit))
+                        .font(.number(54))
+                        .tracking(-1.2)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                     Text(condition)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.display(18, relativeTo: .headline))
                         .foregroundStyle(Theme.ink)
                     if let today {
                         Text("High \(degrees(today.high, unit: temperatureUnit)), low \(degrees(today.low, unit: temperatureUnit))")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.ink3)
-                    }
-                    if let updated {
-                        Text("Updated \(updated)")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.ink3)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.ink2)
                     }
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                VStack(spacing: 8) {
+                    Image(systemName: code.map { WeatherCondition.symbol(for: $0, isDay: isDay) }
+                          ?? WeatherCondition.symbol(forDescription: weather.weather, isDay: isDay))
+                        .symbolRenderingMode(.palette)
+                        .font(.system(size: 52))
+                        .foregroundStyle(Theme.ink2, Theme.accent, Theme.flow)
+                        .accessibilityHidden(true)
+                    if let updated {
+                        Text(updated)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.ink2)
+                            .accessibilityLabel("Updated \(updated)")
+                    }
+                }
             }
             .accessibilityElement(children: .combine)
 
+            if let sunrise = today?.sunrise, let sunset = today?.sunset {
+                let time = Date.FormatStyle(date: .omitted, time: .shortened, timeZone: timeZone)
+                HStack(spacing: 12) {
+                    daylight("Sunrise", icon: "sunrise.fill", time: sunrise.formatted(time))
+                    daylight("Sunset", icon: "sunset.fill", time: sunset.formatted(time))
+                }
+                .padding(12)
+                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
+            }
             if !facts.isEmpty {
                 FactGrid(facts: facts)
             }
         }
     }
 
+    private func daylight(_ label: String, icon: String, time: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundStyle(Theme.accent).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.caption).foregroundStyle(Theme.ink2)
+                Text(time).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
     /// The server sends GMT ("October 30th 2026, 11:15:00 pm"); shown on the station's clock.
     private var updated: String? {
         weather.time
             .flatMap { StationDate.parse($0, format: "MMMM d yyyy, h:mm:ss a", timeZone: TimeZone(identifier: "UTC")!) }
-            .map { $0.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: timeZone)) }
+            .map { $0.formatted(Date.FormatStyle(timeZone: timeZone).hour().minute().timeZone()) }
     }
 
     private var facts: [Fact] {
@@ -464,8 +488,8 @@ private struct CurrentConditionsCard: View {
         if let today, today.precipitation != nil || today.precipitationChance != nil {
             facts.append(Fact("Precipitation today", precipitationText(today.precipitation, chance: today.precipitationChance) ?? "None expected"))
         }
-        if let sunrise = today?.sunrise { facts.append(Fact("Sunrise", sunrise.formatted(time))) }
-        if let sunset = today?.sunset { facts.append(Fact("Sunset", sunset.formatted(time))) }
+        if let sunrise = today?.sunrise, today?.sunset == nil { facts.append(Fact("Sunrise", sunrise.formatted(time))) }
+        if let sunset = today?.sunset, today?.sunrise == nil { facts.append(Fact("Sunset", sunset.formatted(time))) }
         return facts
     }
 }
@@ -498,8 +522,13 @@ private struct HourlyCard: View {
             // The first hour until another is picked, or when the picked one has passed.
             let picked = hours.first { $0.time == pickedTime } ?? first
             VStack(alignment: .leading, spacing: 10) {
+                Text("Hourly forecast")
+                    .font(.display(18))
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 6)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+                    LazyHStack(spacing: 4) {
                         ForEach(hours) { hour in
                             cell(hour, selected: hour.time == picked.time)
                         }
@@ -549,7 +578,8 @@ private struct HourlyCard: View {
                     .foregroundStyle(selected ? Theme.ink : Theme.ink2)
                 Image(systemName: WeatherCondition.symbol(for: hour.code, isDay: hour.isDay))
                     .font(.system(size: 20))
-                    .foregroundStyle(Theme.ink2)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Theme.ink2, Theme.accent, Theme.flow)
                     .frame(height: 24)
                 Text(degrees(hour.temperature, unit: temperatureUnit))
                     .font(.number(18))
@@ -562,7 +592,7 @@ private struct HourlyCard: View {
             .lineLimit(1)
             .frame(width: 58)
             .padding(.vertical, 10)
-            .background(selected ? Theme.sunk : .clear, in: RoundedRectangle(cornerRadius: 12))
+            .background(selected ? Theme.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
@@ -596,7 +626,7 @@ private struct HourlyCard: View {
             }
             .accessibilityElement(children: .combine)
             if !facts.isEmpty {
-                FactGrid(facts: facts, tiled: false)
+                FactGrid(facts: facts)
             }
         }
         .padding(.horizontal, 12)
@@ -643,7 +673,7 @@ private struct PressureCard: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Pressure")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.display(18))
                     .foregroundStyle(Theme.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -792,6 +822,7 @@ private struct WeeklyCard: View {
     let forecast: WeeklyForecastData
     @AppStorage("nativeTemperatureUnit") private var temperatureUnit = "celsius"
     @State private var openDay: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let days = forecast.upcoming()
@@ -802,11 +833,18 @@ private struct WeeklyCard: View {
             let temperatures = days.flatMap { [$0.low, $0.high] }
             let range = (temperatures.min() ?? 0)...(temperatures.max() ?? 0)
             VStack(spacing: 0) {
+                Text("Daily forecast")
+                    .font(.display(18))
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 12)
+                    .padding(.bottom, 6)
                 ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                     if index > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
                     let isOpen = openDay == day.date
                     Button {
-                        withAnimation(.snappy(duration: 0.25)) { openDay = isOpen ? nil : day.date }
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { openDay = isOpen ? nil : day.date }
                     } label: {
                         row(day, range: range, isOpen: isOpen)
                     }
@@ -847,7 +885,8 @@ private struct WeeklyCard: View {
             HStack(spacing: 5) {
                 Image(systemName: WeatherCondition.symbol(for: day.code))
                     .font(.system(size: 18))
-                    .foregroundStyle(Theme.ink2)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Theme.ink2, Theme.accent, Theme.flow)
                     .frame(width: 22)
                 if let chance = chance(day) {
                     Text(chance)
@@ -952,37 +991,33 @@ private struct Fact: Identifiable {
 /// Facts two to a row, each on a sunk tile (or plain, inside a sunk panel). An odd last fact takes the whole row.
 private struct FactGrid: View {
     let facts: [Fact]
-    var tiled = true
     var compact = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(spacing: compact ? 6 : 8) {
-            ForEach(Array(stride(from: 0, to: facts.count, by: 2)), id: \.self) { start in
-                HStack(spacing: compact ? 6 : 8) {
-                    ForEach(facts[start..<min(start + 2, facts.count)]) { fact in
-                        tile(fact)
+        let columns = typeSize.isAccessibilitySize ? 1 : 2
+        VStack(spacing: 0) {
+            ForEach(Array(stride(from: 0, to: facts.count, by: columns)), id: \.self) { start in
+                if start > 0 { Divider() }
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(facts[start..<min(start + columns, facts.count)]) { fact in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(fact.name)
+                                .font(.footnote)
+                                .foregroundStyle(Theme.ink2)
+                            Text(fact.value)
+                                .font(compact ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, compact ? 6 : 9)
             }
         }
-    }
-
-    private func tile(_ fact: Fact) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(fact.name)
-                .font(.system(size: compact ? 11.5 : 12, weight: .medium))
-                .foregroundStyle(Theme.ink3)
-            Text(fact.value)
-                .font(.system(size: compact ? 13.5 : tiled ? 15 : 14, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, tiled ? (compact ? 10 : 12) : 0)
-        .padding(.vertical, tiled ? (compact ? 8 : 10) : 0)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(tiled ? Theme.sunk : .clear, in: RoundedRectangle(cornerRadius: compact ? 10 : 12))
-        .accessibilityElement(children: .combine)
     }
 }
 
