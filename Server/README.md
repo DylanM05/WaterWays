@@ -76,6 +76,10 @@ The catalogue sync, the cleanups and the river migration only report without `--
 
 Successful public responses are cacheable for a short time (`middleware/cacheControl.js`).
 
+Both station coordinates and provincial river lists include a `fishCameras` array per station. Each entry has a site `name`, a display `format`, an HTTPS provider `url` and the approximate straight-line `distanceKm` from the gauge (null if its location is missing). The format describes the available footage. WaterWays does not check whether a stream is online.
+
+To add a camera, verify the gauge ID and camera location on the same stretch of river and add the provider's public viewing page to `utilities/fishCameras.js`. The apps open that page only when someone taps the link.
+
 **Signed in:**
 - `/u/favorites`
 - `/s/:userId` (own settings only)

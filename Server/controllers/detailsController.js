@@ -5,6 +5,7 @@ const StationArchive = require('../models/StationArchive');
 const { fetchRealtimeData, upsertRealtimeData } = require('../utilities/hydrometricData');
 const { cleanReadings } = require('../utilities/waterQuality');
 const { splitStationName } = require('../utilities/riverNames');
+const { fishCamerasFor } = require('../utilities/fishCameras');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
 const { HOUR_MS, readingsWithHourly } = require('../utilities/rollups');
 const { activeAlertFeatures, alertsAt } = require('../utilities/weatherAlerts');
@@ -43,9 +44,9 @@ exports.getCoordinates = async (req, res) => {
   const stationId = req.params.id;
 
   try {
-    const coordinates = await StationCoordinates.findOne({ station_id: stationId });
+    const coordinates = await StationCoordinates.findOne({ station_id: stationId }).lean();
     if (coordinates) {
-      res.json(coordinates);
+      res.json({ ...coordinates, fishCameras: fishCamerasFor(coordinates) });
     } else {
       res.status(404).json({ error: 'Coordinates not found' });
     }
@@ -352,7 +353,7 @@ exports.getRiversByProvince = async (req, res) => {
       if (!acc[riverName]) {
         acc[riverName] = [];
       }
-      acc[riverName].push({ section, ...item });
+      acc[riverName].push({ section, ...item, fishCameras: fishCamerasFor(item) });
       return acc;
     }, {});
 

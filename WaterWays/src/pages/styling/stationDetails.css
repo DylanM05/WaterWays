@@ -144,6 +144,27 @@
 
 .st-missing { margin-top: 16px; }
 
+.st-camera {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 20px;
+  margin-bottom: 24px;
+  font-size: 16px;
+}
+
+.st-camera:hover, .st-camera:focus-visible { border-color: var(--w-accent); }
+.st-camera .ic:first-child { font-size: 22px; }
+.st-camera__text {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--w-ink2);
+  font-size: 14px;
+}
+.st-camera__text b { font-size: 16px; color: var(--w-ink); }
+
 /* Phones */
 .st-phonebar { display: none; }
 
@@ -170,6 +191,8 @@
 @media (max-width: 767px) {
   .st { gap: 12px; }
   .st-head { display: none; }
+  .st-camera { padding: 12px 16px; gap: 12px; margin-bottom: 12px; }
+  .st-camera__text { display: grid; gap: 3px; font-size: 13px; line-height: 1.35; }
 
   .st-phonebar {
     display: flex;

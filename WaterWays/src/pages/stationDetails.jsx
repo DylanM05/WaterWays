@@ -13,7 +13,7 @@ import { riverOfStation } from '../components/station/stationNames';
 import { parseUtcTimestamp } from '../components/utility/dates';
 import { displayTitle } from '../components/utility/names';
 import { timeAgo } from '../components/utility/readings';
-import { ChevronLeftIcon, HeartFilledIcon, HeartIcon, ShareIcon } from '../components/icons/Icons';
+import { ChevronLeftIcon, ExternalLinkIcon, HeartFilledIcon, HeartIcon, ShareIcon, VideoIcon } from '../components/icons/Icons';
 import './styling/stationDetails.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
@@ -160,6 +160,24 @@ const ShareButton = ({ title, className }) => {
   );
 };
 
+const FishCameraLink = ({ camera }) => {
+  if (!camera.url?.startsWith('https://')) return null;
+  return (
+    <a className="ww-card st-camera" href={camera.url} target="_blank" rel="noopener noreferrer">
+      <VideoIcon />
+      <span className="st-camera__text">
+        <b>{camera.name} fish cam</b>
+        <span>
+          {camera.format}
+          {Number.isFinite(camera.distanceKm) && ` · ≈${camera.distanceKm} km from station`}
+        </span>
+      </span>
+      <ExternalLinkIcon />
+      <span className="visually-hidden">Opens the camera provider’s website in a new tab</span>
+    </a>
+  );
+};
+
 const StationDetails = () => {
   const { stationId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -265,6 +283,9 @@ const StationDetails = () => {
       </div>
 
       <div id="st-panel" role="tabpanel" aria-labelledby={`st-tab-${tab}`}>
+        {(tab === 'water' || tab === 'map') && station.data.fishCameras?.map(camera => (
+          <FishCameraLink key={camera.url} camera={camera} />
+        ))}
         {tab === 'water' && (
           <WaterData
             readings={readings.readings}

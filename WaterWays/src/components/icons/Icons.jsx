@@ -18,6 +18,8 @@ export const ChevronDownIcon = icon(<path d="M6 9l6 6 6-6" />);
 export const UpIcon = icon(<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5" />);
 export const DownIcon = icon(<path d="M12 5v14M5.5 12.5L12 19l6.5-6.5" />);
 export const FlatIcon = icon(<path d="M5 12h14" />);
+export const VideoIcon = icon(<><rect x="2" y="6" width="13" height="12" rx="2.5" /><path d="m15 10 7-4v12l-7-4" /></>);
+export const ExternalLinkIcon = icon(<path d="M5 19 19 5M6 5h13v13" />);
 export const ShareIcon = icon(<path d="M12 3.5v11M8 7.5l4-4 4 4M6 11v8a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 19v-8" />);
 export const CrownIcon = icon(<path d="M3.5 8l4.5 4 4-6.5 4 6.5 4.5-4-1.8 10.5H5.3z" />);
 export const LockIcon = icon(<><rect x="5" y="11" width="14" height="9.5" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>);
