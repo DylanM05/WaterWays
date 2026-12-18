@@ -5,6 +5,7 @@ const StationArchive = require('../models/StationArchive');
 const { fetchRealtimeData, upsertRealtimeData } = require('../utilities/hydrometricData');
 const { cleanReadings } = require('../utilities/waterQuality');
 const { splitStationName } = require('../utilities/riverNames');
+const { claritySensorFor, clarityReading } = require('../utilities/waterClarity');
 const { cameras, fishCamerasFor } = require('../utilities/fishCameras');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
 const { HOUR_MS, readingsWithHourly } = require('../utilities/rollups');
@@ -41,13 +42,26 @@ async function isListedStation(stationId) {
 
 exports.getCameras = (req, res) => res.json(cameras);
 
+exports.getClarity = async (req, res) => {
+  try {
+    res.json({ reading: await clarityReading(req.params.id) });
+  } catch (error) {
+    console.error('Error fetching GRCA turbidity:', error.message);
+    res.status(502).json({ error: 'Water clarity is unavailable right now' });
+  }
+};
+
+function stationDetails(station) {
+  return { ...station, fishCameras: fishCamerasFor(station), claritySensor: claritySensorFor(station) };
+}
+
 exports.getCoordinates = async (req, res) => {
   const stationId = req.params.id;
 
   try {
     const coordinates = await StationCoordinates.findOne({ station_id: stationId }).lean();
     if (coordinates) {
-      res.json({ ...coordinates, fishCameras: fishCamerasFor(coordinates) });
+      res.json(stationDetails(coordinates));
     } else {
       res.status(404).json({ error: 'Coordinates not found' });
     }
@@ -354,7 +368,7 @@ exports.getRiversByProvince = async (req, res) => {
       if (!acc[riverName]) {
         acc[riverName] = [];
       }
-      acc[riverName].push({ section, ...item, fishCameras: fishCamerasFor(item) });
+      acc[riverName].push({ section, ...stationDetails(item) });
       return acc;
     }, {});
 

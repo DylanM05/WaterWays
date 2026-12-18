@@ -1,0 +1,29 @@
+.clarity {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1fr;
+  align-items: center;
+  gap: 20px;
+  padding: 18px 24px;
+  color: var(--w-ink2);
+  font-size: 14px;
+}
+.clarity h2 { margin: 0 0 5px; font-size: 20px; color: var(--w-ink); }
+.clarity__reading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.clarity__reading b { font-size: 32px; line-height: 1.15; color: var(--w-ink); white-space: nowrap; }
+.clarity__reading small { font-size: 15px; color: var(--w-ink2); }
+.clarity__trend { width: 40%; max-width: 150px; color: var(--w-accent); }
+.clarity__change { font-size: 13px; font-weight: 600; color: var(--w-accent); }
+.clarity details { margin-top: 4px; }
+.clarity summary { cursor: pointer; font-weight: 600; color: var(--w-accent); }
+.clarity p { margin: 6px 0; }
+.clarity p:last-child { margin-bottom: 0; font-size: 12px; }
+.water-tab__grid:has(.clarity) { grid-template-areas: "now chart" "clarity clarity" "cond readings"; }
+.water-tab__grid > .clarity { grid-area: clarity; }
+@media (max-width: 1100px) {
+  .water-tab__grid:has(.clarity) { grid-template-areas: "now" "clarity" "chart" "cond" "readings"; }
+}
+@media (max-width: 767px) {
+  .clarity { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 16px; font-size: 13px; }
+  .clarity h2 { font-size: 18px; }
+  .clarity__trend { flex-shrink: 1; min-width: 0; }
+}

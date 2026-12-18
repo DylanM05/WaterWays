@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import Spinner from '../spinners/Spinner';
 import LevelRuler from '../station/LevelRuler';
 import ReadingsChart from '../station/ReadingsChart';
+import WaterClarity from '../station/WaterClarity';
 import WeatherStrip from '../station/WeatherStrip';
 import { ChevronLeftIcon, ChevronRightIcon, TrendIcon } from '../icons/Icons';
 import { describeChange, METRICS } from '../utility/readings';
@@ -184,7 +185,7 @@ const ReadingsTable = ({ readings, metrics }) => {
  * reading in a table, and a strip of weather.
  * readings are the past 30 days, oldest first, each with its time in ms.
  */
-const WaterData = ({ readings, loading, error, onRetry, weatherData, forecastData, weeklyData, onOpenWeather }) => {
+const WaterData = ({ station, readings, loading, error, onRetry, weatherData, forecastData, weeklyData, onOpenWeather }) => {
   const [days, setDays] = useState(30);
   const [chosenField, setChosenField] = useState(null);
 
@@ -201,6 +202,10 @@ const WaterData = ({ readings, loading, error, onRetry, weatherData, forecastDat
     return readings.filter(reading => reading.time >= since && typeof reading[metric.field] === 'number');
   }, [readings, metric, days]);
 
+  const clarity = station?.claritySensor && (
+    <WaterClarity key={station.station_id} stationId={station.station_id} sensor={station.claritySensor} />
+  );
+
   const weather = (
     <WeatherStrip weatherData={weatherData} forecastData={forecastData} weeklyData={weeklyData} onOpen={onOpenWeather} />
   );
@@ -215,6 +220,7 @@ const WaterData = ({ readings, loading, error, onRetry, weatherData, forecastDat
           <span>Check your connection, then try again.</span>
           <button type="button" className="ww-btn water-tab__retry" onClick={onRetry}>Try again</button>
         </div>
+        {clarity}
         {weather}
       </div>
     );
@@ -227,6 +233,7 @@ const WaterData = ({ readings, loading, error, onRetry, weatherData, forecastDat
           <b>No readings in the past 30 days</b>
           <span>This station hasn’t reported recently. Older records may be in History.</span>
         </div>
+        {clarity}
         {weather}
       </div>
     );
@@ -285,6 +292,7 @@ const WaterData = ({ readings, loading, error, onRetry, weatherData, forecastDat
           )}
         </section>
 
+        {clarity}
         <section className="ww-card chart-card" aria-label={`${metric.label} chart`}>
           <div className="chart-card__head">
             <h2 className="disp chart-card__title">{WINDOW_TITLES[days]}</h2>

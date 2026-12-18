@@ -254,6 +254,7 @@ const StationDetails = () => {
         ))}
         {tab === 'water' && (
           <WaterData
+            station={station.data}
             readings={readings.readings}
             loading={readings.loading}
             error={readings.error}

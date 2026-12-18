@@ -82,6 +82,16 @@ Station coordinates and provincial river lists include matching entries in `fish
 
 To add a site, verify the provider’s public viewing page and location in `utilities/fishCameras.js`. Set `station` only for a verified gauge on the same stretch of river. Sites with no matched gauge still appear on the camera map. The apps open the provider only after a tap.
 
+### Water clarity
+
+When a gauge has a matched turbidity sensor on the same river, station and provincial responses include `claritySensor` with its name and approximate straight-line distance in kilometres. The six gauge associations and GRCA time series IDs are in `utilities/waterClarity.js`. These are readings at the monitors, which can be several kilometres from the gauges.
+
+`GET /details/clarity/:id` returns `reading` with a UTC `observedAt` timestamp and 25 hourly turbidity samples in `hourlyNtu`, oldest first. The last value is the latest reading. The first is the same time 24 hours earlier. Nulls preserve gaps. Missing or suspect samples are excluded, and a monitor with no accepted sample in three hours returns a null reading. Unsupported IDs do not trigger provider requests.
+
+The server requests two days from [GRCA’s monitoring service](https://data.grandriver.ca/webservices-monitoring.html) on demand. It shares concurrent requests and caches the summary in memory for 15 minutes per series, with a two-minute cooldown after failures. There is no scheduled import or database storage. Stream availability and data quality vary. The readings are provisional.
+
+Contains Information made available under [Grand River Conservation Authority’s Open Data Licence v2.0](https://data.grandriver.ca/docs/GRCA%20Open%20Data%20Licence%20v2.pdf).
+
 **Signed in:**
 - `/u/favorites`
 - `/s/:userId` (own settings only)
