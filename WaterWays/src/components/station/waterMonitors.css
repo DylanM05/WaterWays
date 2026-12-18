@@ -1,0 +1,38 @@
+.water-monitors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: inherit;
+  align-items: start;
+}
+
+.monitor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 18px 24px;
+  color: var(--w-ink2);
+  font-size: 14px;
+}
+.monitor header, .monitor__reading { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.monitor header { flex-wrap: wrap; }
+.monitor h2 { margin: 0; font-size: 20px; color: var(--w-ink); }
+.monitor time { font-size: 12px; }
+.monitor__reading b { font-size: 32px; line-height: 1.15; color: var(--w-ink); white-space: nowrap; }
+.monitor__reading small { font-size: 15px; color: var(--w-ink2); }
+.monitor__trend { flex: 0 1 40%; width: 40%; min-width: 0; max-width: 150px; color: var(--w-accent); }
+.monitor__reading > div { flex-shrink: 0; max-width: 75%; }
+.monitor__change { text-wrap: balance; font-size: 13px; font-weight: 600; color: var(--w-accent); }
+.monitor details { margin-top: 4px; }
+.monitor summary { cursor: pointer; font-weight: 600; color: var(--w-accent); }
+.monitor p { margin: 6px 0; }
+.monitor p:last-child { margin-bottom: 0; font-size: 12px; }
+
+@media (min-width: 768px) {
+  .monitor:only-child { grid-template-columns: 1fr 1.4fr 1fr; gap: 20px; }
+  .monitor:only-child header { display: grid; }
+}
+@media (max-width: 767px) {
+  .monitor { gap: 10px; padding: 16px; font-size: 13px; }
+  .monitor h2 { font-size: 18px; }
+}

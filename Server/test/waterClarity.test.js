@@ -4,7 +4,7 @@ const axios = require('axios');
 const express = require('express');
 const StationCoordinates = require('../models/StationCoordinates');
 const { fakeModel, serve } = require('./helpers');
-const { summarizeTurbidity, claritySensorFor, clarityReading } = require('../utilities/waterClarity');
+const { summarizeTurbidity, sensorsFor, clarityReading } = require('../utilities/grcaMonitors');
 
 const doon = {
   station_id: '02GA048', stationName: 'GRAND RIVER NEAR DOON', province: 'ON',
@@ -42,13 +42,13 @@ test('rejects stale, future, missing, invalid and suspect samples without suppre
 
 test('only curated station associations supply sensor locations or initiate requests', async t => {
   const mock = t.mock.method(axios, 'get', () => { throw new Error('unexpected network call'); });
-  assert.equal(claritySensorFor({ ...doon, station_id: '02GA024' }), undefined);
+  assert.deepEqual(sensorsFor({ ...doon, station_id: '02GA024' }), {});
   assert.equal(await clarityReading('02GA024'), null);
   assert.equal(await clarityReading('toString'), null);
   assert.equal(mock.mock.callCount(), 0);
-  assert.deepEqual(claritySensorFor(doon), { name: 'Blair', distanceKm: 4.2 });
-  assert.equal(claritySensorFor({ ...doon, latitude: null }).distanceKm, null);
-  assert.equal(claritySensorFor({ station_id: '02GA015', latitude: 43.53361, longitude: -80.25222 }).distanceKm, 0);
+  assert.deepEqual(sensorsFor(doon).claritySensor, { name: 'Blair', distanceKm: 4.2 });
+  assert.equal(sensorsFor({ ...doon, latitude: null }).claritySensor.distanceKm, null);
+  assert.equal(sensorsFor({ station_id: '02GA015', latitude: 43.53361, longitude: -80.25222 }).claritySensor.distanceKm, 0);
 });
 
 test('station and river metadata agree, without a feed request, and concurrent clarity requests share one fetch', async t => {

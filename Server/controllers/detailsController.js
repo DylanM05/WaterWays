@@ -5,7 +5,7 @@ const StationArchive = require('../models/StationArchive');
 const { fetchRealtimeData, upsertRealtimeData } = require('../utilities/hydrometricData');
 const { cleanReadings } = require('../utilities/waterQuality');
 const { splitStationName } = require('../utilities/riverNames');
-const { claritySensorFor, clarityReading } = require('../utilities/waterClarity');
+const { sensorsFor, clarityReading, waterTemperatureReading } = require('../utilities/grcaMonitors');
 const { cameras, fishCamerasFor } = require('../utilities/fishCameras');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
 const { HOUR_MS, readingsWithHourly } = require('../utilities/rollups');
@@ -42,17 +42,20 @@ async function isListedStation(stationId) {
 
 exports.getCameras = (req, res) => res.json(cameras);
 
-exports.getClarity = async (req, res) => {
+const monitorHandler = (read, label) => async (req, res) => {
   try {
-    res.json({ reading: await clarityReading(req.params.id) });
+    res.json({ reading: await read(req.params.id) });
   } catch (error) {
-    console.error('Error fetching GRCA turbidity:', error.message);
-    res.status(502).json({ error: 'Water clarity is unavailable right now' });
+    console.error(`Error fetching GRCA ${label}:`, error.message);
+    res.status(502).json({ error: `Water ${label} is unavailable right now` });
   }
 };
 
+exports.getClarity = monitorHandler(clarityReading, 'clarity');
+exports.getWaterTemperature = monitorHandler(waterTemperatureReading, 'temperature');
+
 function stationDetails(station) {
-  return { ...station, fishCameras: fishCamerasFor(station), claritySensor: claritySensorFor(station) };
+  return { ...station, fishCameras: fishCamerasFor(station), ...sensorsFor(station) };
 }
 
 exports.getCoordinates = async (req, res) => {

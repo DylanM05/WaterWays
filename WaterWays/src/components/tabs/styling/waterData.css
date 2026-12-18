@@ -17,6 +17,8 @@
   align-items: start;
 }
 
+.water-tab__grid:has(.water-monitors) { grid-template-areas: "now chart" "monitors monitors" "cond readings"; }
+.water-tab__grid > .water-monitors { grid-area: monitors; }
 .now-card { grid-area: now; }
 .chart-card { grid-area: chart; }
 .cond-card { grid-area: cond; }
@@ -293,6 +295,7 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "now" "chart" "cond" "readings";
   }
+  .water-tab__grid:has(.water-monitors) { grid-template-areas: "now" "monitors" "chart" "cond" "readings"; }
   .wxstrip { flex-wrap: wrap; gap: 16px 28px; }
   .wxstrip__hours { flex-basis: 100%; order: 3; }
 }

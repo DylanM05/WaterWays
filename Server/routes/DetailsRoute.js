@@ -28,6 +28,7 @@ router.get('/alerts/:id', cacheFor(5 * 60), DetailsController.getWeatherAlerts);
 router.get('/latest-water-data', READINGS, DetailsController.getLatestWaterDataBatch);
 router.get('/latest-water-data/:id', READINGS, DetailsController.getLatestWaterData);
 router.get('/clarity/:id', READINGS, DetailsController.getClarity);
+router.get('/water-temperature/:id', READINGS, DetailsController.getWaterTemperature);
 router.get('/water-data/:id/:days', READINGS, DetailsController.getWaterData);
 // Historical data is a premium feature.
 router.get('/water-archive/:id/:period', requireAuth, requirePremium, DetailsController.getArchivedWaterData);

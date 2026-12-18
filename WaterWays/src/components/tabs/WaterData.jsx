@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import Spinner from '../spinners/Spinner';
 import LevelRuler from '../station/LevelRuler';
 import ReadingsChart from '../station/ReadingsChart';
-import WaterClarity from '../station/WaterClarity';
+import WaterMonitors from '../station/WaterMonitors';
 import WeatherStrip from '../station/WeatherStrip';
 import { ChevronLeftIcon, ChevronRightIcon, TrendIcon } from '../icons/Icons';
 import { describeChange, METRICS } from '../utility/readings';
@@ -202,9 +202,7 @@ const WaterData = ({ station, readings, loading, error, onRetry, weatherData, fo
     return readings.filter(reading => reading.time >= since && typeof reading[metric.field] === 'number');
   }, [readings, metric, days]);
 
-  const clarity = station?.claritySensor && (
-    <WaterClarity key={station.station_id} stationId={station.station_id} sensor={station.claritySensor} />
-  );
+  const monitors = <WaterMonitors key={station?.station_id} station={station} />;
 
   const weather = (
     <WeatherStrip weatherData={weatherData} forecastData={forecastData} weeklyData={weeklyData} onOpen={onOpenWeather} />
@@ -220,7 +218,7 @@ const WaterData = ({ station, readings, loading, error, onRetry, weatherData, fo
           <span>Check your connection, then try again.</span>
           <button type="button" className="ww-btn water-tab__retry" onClick={onRetry}>Try again</button>
         </div>
-        {clarity}
+        {monitors}
         {weather}
       </div>
     );
@@ -233,7 +231,7 @@ const WaterData = ({ station, readings, loading, error, onRetry, weatherData, fo
           <b>No readings in the past 30 days</b>
           <span>This station hasn’t reported recently. Older records may be in History.</span>
         </div>
-        {clarity}
+        {monitors}
         {weather}
       </div>
     );
@@ -292,7 +290,7 @@ const WaterData = ({ station, readings, loading, error, onRetry, weatherData, fo
           )}
         </section>
 
-        {clarity}
+        {monitors}
         <section className="ww-card chart-card" aria-label={`${metric.label} chart`}>
           <div className="chart-card__head">
             <h2 className="disp chart-card__title">{WINDOW_TITLES[days]}</h2>

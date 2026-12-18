@@ -82,11 +82,18 @@ Station coordinates and provincial river lists include matching entries in `fish
 
 To add a site, verify the provider’s public viewing page and location in `utilities/fishCameras.js`. Set `station` only for a verified gauge on the same stretch of river. Sites with no matched gauge still appear on the camera map. The apps open the provider only after a tap.
 
-### Water clarity
+### Water temperature and clarity
 
-When a gauge has a matched turbidity sensor on the same river, station and provincial responses include `claritySensor` with its name and approximate straight-line distance in kilometres. The six gauge associations and GRCA time series IDs are in `utilities/waterClarity.js`. These are readings at the monitors, which can be several kilometres from the gauges.
+Station and provincial responses can include `waterTemperatureSensor`, `claritySensor` or both. Each gives a monitor name and an approximate straight-line `distanceKm` from the gauge. Zero means less than 50 m and null means the distance is unknown. The [GRCA monitor registry](utilities/grcaMonitors.js) matches seven gauges to water temperature and six to turbidity on the same river. Conditions can vary between the monitor and the gauge.
 
-`GET /details/clarity/:id` returns `reading` with a UTC `observedAt` timestamp and 25 hourly turbidity samples in `hourlyNtu`, oldest first. The last value is the latest reading. The first is the same time 24 hours earlier. Nulls preserve gaps. Missing or suspect samples are excluded, and a monitor with no accepted sample in three hours returns a null reading. Unsupported IDs do not trigger provider requests.
+| Endpoint | Hourly samples | Unit |
+| --- | --- | --- |
+| `GET /details/water-temperature/:id` | `hourlyCelsius` | °C |
+| `GET /details/clarity/:id` | `hourlyNtu` | NTU |
+
+Each response contains a nullable `reading`. A reading has a UTC `observedAt` timestamp and 25 samples, oldest first. The last value is the latest reading. The first is the same time 24 hours earlier. Nulls preserve gaps. Unsupported gauges and monitors without a valid sample in three hours return `{"reading":null}`. An upstream failure returns HTTP 502 without affecting the other feed.
+
+The six dual-sensor monitors use GRCA SCADA code 106. Mount Vernon uses WSC SODA (90) or GOES (95) for temperature only. These codes identify telemetry sources. Values remain provisional. The server rejects missing, suspect and future samples. As a plausibility check for these rivers it accepts temperatures from −2 to 50 °C, preserving zero and small negative readings while excluding invalid placeholders.
 
 The server requests two days from [GRCA’s monitoring service](https://data.grandriver.ca/webservices-monitoring.html) on demand. It shares concurrent requests and caches the summary in memory for 15 minutes per series, with a two-minute cooldown after failures. There is no scheduled import or database storage. Stream availability and data quality vary. The readings are provisional.
 
