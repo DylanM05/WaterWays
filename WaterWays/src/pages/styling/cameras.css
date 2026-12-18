@@ -1,0 +1,13 @@
+.cameras__back { display: inline-flex; align-items: center; gap: 4px; }
+.cameras h1 { font-size: clamp(30px, 4vw, 48px); letter-spacing: -.03em; margin: 12px 0 20px; }
+.cameras__tools { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 14px; color: var(--w-ink2); }
+.cameras__tools select { max-width: 68%; }
+.cameras__map { height: clamp(320px, 48vh, 540px); overflow: hidden; }
+.cameras__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.cameras__list .st-camera { margin: 0; padding: 14px 16px; }
+.cameras__list .st-camera__text { display: grid; gap: 3px; line-height: 1.35; }

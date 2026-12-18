@@ -59,7 +59,7 @@ const Privacy = () => (
     <Section title="Weather and maps">
       <p>
         Forecasts come from Open-Meteo. Our server asks for them using the station's coordinates, so your own location is never sent.
-        The website's station map is drawn by OpenStreetMap, and the iOS app's by Apple Maps. Those maps load from OpenStreetMap or
+        Station and camera maps use OpenStreetMap on the website and Apple Maps in the iOS app. Map tiles load from OpenStreetMap or
         Apple, which receive your IP address under their own privacy policies.
       </p>
     </Section>

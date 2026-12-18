@@ -16,6 +16,7 @@ const RIVER_LIST = cacheFor(60 * 60);
 const WEATHER = cacheFor(15 * 60);
 const READINGS = cacheFor(5 * 60);
 
+router.get('/cameras', STATION_INFO, DetailsController.getCameras);
 router.get('/coordinates/:id', STATION_INFO, DetailsController.getCoordinates);
 router.get('/weather/:id', WEATHER, DetailsController.getWeather);
 router.get('/pressure/:id', WEATHER, DetailsController.getPressure);

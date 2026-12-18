@@ -13,6 +13,8 @@
     "@clerk/clerk-react": "^5.30.4",
     "axios": "^1.8.4",
     "bootstrap": "^5.3.3",
+    "leaflet": "^1.9.4",
+    "leaflet.markercluster": "^1.5.3",
     "posthog-js": "^1.239.1",
     "react": "^19.0.0",
     "react-bootstrap": "^2.10.9",

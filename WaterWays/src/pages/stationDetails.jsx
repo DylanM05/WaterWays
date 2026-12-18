@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth, useClerk } from '@clerk/clerk-react';
 import { useSettings, normalizeDefaultTab, STATION_TABS } from '../components/utility/contexts/SettingsContext';
 import Spinner from '../components/spinners/Spinner';
+import CameraLink from '../components/cameras/CameraLink';
+import useResource from '../components/utility/useResource';
 import StationInfo from '../components/tabs/StationInfo';
 import WaterData from '../components/tabs/WaterData';
 import WeatherTab from '../components/station/WeatherTab';
@@ -13,7 +15,7 @@ import { riverOfStation } from '../components/station/stationNames';
 import { parseUtcTimestamp } from '../components/utility/dates';
 import { displayTitle } from '../components/utility/names';
 import { timeAgo } from '../components/utility/readings';
-import { ChevronLeftIcon, ExternalLinkIcon, HeartFilledIcon, HeartIcon, ShareIcon, VideoIcon } from '../components/icons/Icons';
+import { ChevronLeftIcon, HeartFilledIcon, HeartIcon, ShareIcon } from '../components/icons/Icons';
 import './styling/stationDetails.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
@@ -52,24 +54,6 @@ function useReadings(stationId) {
 
   useEffect(() => load(), [load]);
   return { ...state, retry: load };
-}
-
-/** One GET whose result, or failure, the page shows; null while loading. */
-function useResource(url, transform) {
-  const [state, setState] = useState({ data: null, error: null });
-  const transformRef = useRef(transform);
-  useEffect(() => {
-    let cancelled = false;
-    setState({ data: null, error: null });
-    axios.get(url)
-      .then(({ data }) => { if (!cancelled) setState({ data: transformRef.current ? transformRef.current(data) : data, error: null }); })
-      .catch(error => {
-        console.error(`Error loading ${url}:`, error);
-        if (!cancelled) setState({ data: null, error: true });
-      });
-    return () => { cancelled = true; };
-  }, [url]);
-  return state;
 }
 
 /** Whether the station is saved, and saving it: sign-in for visitors, Premium for members without it. */
@@ -157,24 +141,6 @@ const ShareButton = ({ title, className }) => {
       <ShareIcon />
       <span className="st-copied" role="status">{copied ? 'Link copied' : ''}</span>
     </button>
-  );
-};
-
-const FishCameraLink = ({ camera }) => {
-  if (!camera.url?.startsWith('https://')) return null;
-  return (
-    <a className="ww-card st-camera" href={camera.url} target="_blank" rel="noopener noreferrer">
-      <VideoIcon />
-      <span className="st-camera__text">
-        <b>{camera.name} fish cam</b>
-        <span>
-          {camera.format}
-          {Number.isFinite(camera.distanceKm) && ` · ≈${camera.distanceKm} km from station`}
-        </span>
-      </span>
-      <ExternalLinkIcon />
-      <span className="visually-hidden">Opens the camera provider’s website in a new tab</span>
-    </a>
   );
 };
 
@@ -284,7 +250,7 @@ const StationDetails = () => {
 
       <div id="st-panel" role="tabpanel" aria-labelledby={`st-tab-${tab}`}>
         {(tab === 'water' || tab === 'map') && station.data.fishCameras?.map(camera => (
-          <FishCameraLink key={camera.url} camera={camera} />
+          <CameraLink key={camera.url} camera={camera} />
         ))}
         {tab === 'water' && (
           <WaterData

@@ -5,7 +5,7 @@ const StationArchive = require('../models/StationArchive');
 const { fetchRealtimeData, upsertRealtimeData } = require('../utilities/hydrometricData');
 const { cleanReadings } = require('../utilities/waterQuality');
 const { splitStationName } = require('../utilities/riverNames');
-const { fishCamerasFor } = require('../utilities/fishCameras');
+const { cameras, fishCamerasFor } = require('../utilities/fishCameras');
 const { formatDate, formatDateTime, formatTime } = require('../utilities/dateFormat');
 const { HOUR_MS, readingsWithHourly } = require('../utilities/rollups');
 const { activeAlertFeatures, alertsAt } = require('../utilities/weatherAlerts');
@@ -39,6 +39,7 @@ async function isListedStation(stationId) {
   return listedStations.ids.has(stationId);
 }
 
+exports.getCameras = (req, res) => res.json(cameras);
 
 exports.getCoordinates = async (req, res) => {
   const stationId = req.params.id;

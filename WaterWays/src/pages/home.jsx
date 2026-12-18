@@ -4,7 +4,7 @@ import RiverSearch from '../components/riverSearch/RiverSearch';
 import SavedStations from '../components/home/SavedStations';
 import useMediaQuery from '../components/home/useMediaQuery';
 import useProvinceCounts from '../components/home/useProvinceCounts';
-import { ChevronRightIcon } from '../components/icons/Icons';
+import { ChevronRightIcon, VideoIcon } from '../components/icons/Icons';
 import { PROVINCES } from '../components/utility/names';
 import './styling/home.css';
 
@@ -71,6 +71,11 @@ const Home = () => {
         : <RiverSearch size="lg" ends="cut" className="home__search" />}
 
       <div className="page home__body">
+        <Link className="ww-card home__cameras" to="/cameras">
+          <span className="home__badge"><VideoIcon /></span>
+          <span className="home__row-name">River &amp; fish cameras</span>
+          <ChevronRightIcon className="home__chev" />
+        </Link>
         <SavedStations compact={phone} />
         <section className="home__section home__places" aria-label="Provinces and territories">
           <Places title="Provinces" places={provinces} rows={phone} counts={counts} />

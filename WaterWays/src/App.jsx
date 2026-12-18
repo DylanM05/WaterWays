@@ -6,6 +6,7 @@ import ProtectedRoute from './components/utility/ProtectedRoute';
 import Spinner from './components/spinners/Spinner';
 
 // Loaded on first visit so the home page doesn't download the charts, settings and admin code.
+const Cameras = lazy(() => import('./pages/Cameras'));
 const Province = lazy(() => import('./pages/Province'));
 const RiverSections = lazy(() => import('./pages/riverSections'));
 const StationDetails = lazy(() => import('./pages/stationDetails'));
@@ -31,6 +32,7 @@ function App() {
         <Routes>
           <Route path="/" element={<AppShell />}>
             <Route index element={<Home />} />
+            <Route path="/cameras" element={page(<Cameras />)} />
             <Route path="/province/:code" element={page(<Province setRivers={setRivers} />)} />
             <Route path="/river/:riverName" element={page(<RiverSections rivers={rivers} />)} />
             <Route path="/station-details/:stationId" element={page(<StationDetails />)} />

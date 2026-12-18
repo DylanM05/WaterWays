@@ -10,7 +10,7 @@ import './appShell.css';
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
 // Explore covers browsing: provinces, rivers and stations.
-const EXPLORE_PATHS = ['/province', '/river', '/station-details'];
+const EXPLORE_PATHS = ['/province', '/river', '/station-details', '/cameras'];
 const isExplore = (pathname) => pathname === '/' || EXPLORE_PATHS.some(path => pathname.startsWith(path));
 
 const initials = (user) => {

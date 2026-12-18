@@ -20,6 +20,18 @@
 
 .home__body.page { padding-top: 0; }
 
+a.home__cameras {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 32px;
+  color: var(--w-ink);
+  font-weight: 600;
+}
+.home__cameras:hover { border-color: var(--w-accent); }
+.home__cameras .home__badge { font-size: 19px; }
+
 .home__section { margin-bottom: 56px; }
 .home__section:last-child { margin-bottom: 0; }
 
@@ -149,6 +161,7 @@ html a.home__see-all { font-weight: 600; }
   .home__title { font-size: 34px; font-stretch: 112%; letter-spacing: -.025em; line-height: 1.06; font-weight: 700; }
   .home__search.river-search[data-size="md"] { margin: 10px 0 2px; }
 
+  a.home__cameras { margin: 14px 0 0; }
   .home__section { margin: 0; }
   .home__install { margin-top: 20px; }
   .home__section-head { padding: 20px 4px 10px; margin: 0; }
