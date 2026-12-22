@@ -16,6 +16,9 @@ FROM node:22-alpine
 
 WORKDIR /app
 
+# The Node image can lag behind Alpine's security fixes, so install them here.
+RUN apk upgrade --no-cache
+
 # Install serve to serve static files (an exact version; check -s and -l still work before changing it)
 # npm/Yarn and download caches are build tools, unnecessary in the runtime image.
 RUN npm install -g serve@14.2.8 \

@@ -22,7 +22,7 @@ After the first successful Forgejo run, protect `main` in repository Settings â†
 
 ## Tools and findings
 
-Checkout/setup-node actions are pinned to commit SHAs. Actionlint 1.7.12, Gitleaks 8.30.1 and Trivy 0.76.2 release downloads are verified with committed SHA-256 hashes; the Semgrep 1.185.0 container is pinned by digest. Node 22 and base images receive patch updates; installs use lockfiles. Scanner databases and the Semgrep community rule pack are refreshed at run time so nightly checks can detect newly published issues. They require outbound network access; download failures fail the check. Review scanner versions and hashes monthly.
+Checkout/setup-node actions are pinned to commit SHAs. Actionlint 1.7.12, Gitleaks 8.30.1 and Trivy 0.76.2 release downloads are verified with committed SHA-256 hashes; the Semgrep 1.185.0 container is pinned by digest. Node 22 and base images receive patch updates; the runtime images also install current Alpine package fixes, and image builds skip the Docker cache so those fixes are never stale; installs use lockfiles. Scanner databases and the Semgrep community rule pack are refreshed at run time so nightly checks can detect newly published issues. They require outbound network access; download failures fail the check. Review scanner versions and hashes monthly.
 
 Secret scans cover the complete current tree and each pushed commit range. New branches, manual runs and scheduled runs use the pipeline's initial main commit as the history boundary. Old history predating that boundary is not re-scanned on every run; it may contain previously exposed credentials that must be rotated separately. To run a one-time full history audit:
 
