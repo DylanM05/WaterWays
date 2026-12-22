@@ -4,6 +4,9 @@ ENV NODE_ENV=production
 
 WORKDIR /app
 
+# The Node image can lag behind Alpine's security fixes, so install them here.
+RUN apk upgrade --no-cache
+
 COPY package*.json ./
 # npm/Yarn and download caches are build tools, unnecessary in the runtime image.
 RUN npm ci --omit=dev \

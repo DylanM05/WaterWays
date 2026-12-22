@@ -172,7 +172,8 @@ jobs:
 
       - name: Build and scan production images before replacing containers
         run: |
-          docker-compose -p waterways build --pull
+          # No cache: a cached "apk upgrade" layer would hide newer Alpine fixes.
+          docker-compose -p waterways build --pull --no-cache
           trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 waterways-server
           trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 waterways-client
       - name: Refuse deployment of an outdated commit
